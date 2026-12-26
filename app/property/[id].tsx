@@ -11,7 +11,10 @@ import {
 import { StatusBar } from 'expo-status-bar'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Feather, Ionicons, MaterialCommunityIcons } from '@expo/vector-icons'
-import { Stack, router, useLocalSearchParams } from 'expo-router'
+import { Stack, router, useLocalSearchParams, type Href } from 'expo-router'
+import { userIdFromToken } from '../../lib/token-user-id'
+import { useAuthStore } from '../../store/auth-store'
+import { useUserStore } from '../../store/user-store'
 import { getErrorMessage } from '../../lib/api/client'
 import { usePropertyDetails } from '../../lib/api/queries/propertyDetails'
 import { useSavedToggle } from '../../lib/api/queries/saved'
@@ -32,6 +35,9 @@ const PropertyDetails = () => {
   const { id } = useLocalSearchParams<{ id: string }>()
   const { property, isLoading, isError, error, refetch, detailError } = usePropertyDetails(id)
   const saved = useSavedToggle()
+
+    const token = useAuthStore((s) => s.token)
+  const myId = useUserStore((s) => s.profile?.id) || userIdFromToken(token)
 
   const insets = useSafeAreaInsets()
 
@@ -98,6 +104,20 @@ const PropertyDetails = () => {
         price: String(property.price),
       },
     })
+  }
+
+    // Opens the chat with the landlord (the chat screen finds or creates the conversation)
+  const canChat = !!property.landlordId && property.landlordId !== myId
+  const handleChat = () => {
+    if (!property.landlordId) return
+    router.push({
+      pathname: '/chats/[id]',
+      params: {
+        id: property.landlordId,
+        name: property.landlordName || 'Landlord',
+        context: [property.title, property.location].filter(Boolean).join(' · '),
+      },
+    } as Href)
   }
 
   // only show the facts the server actually sent
@@ -244,14 +264,21 @@ const PropertyDetails = () => {
           </Text>
         </View>
 
-        <Pressable
-          style={[styles.bookButton, !canBook && styles.bookButtonDim]}
-          onPress={handleBook}
-          disabled={!canBook}
-        >
-          <Feather name="calendar" size={16} color="#FFFFFF" />
-          <Text style={styles.bookText}>{canBook ? 'Book inspection' : 'Not available'}</Text>
-        </Pressable>
+                <View style={styles.actions}>
+          {canChat && (
+            <Pressable style={styles.chatButton} onPress={handleChat}>
+              <Feather name="message-circle" size={20} color={AUTH.orange} />
+            </Pressable>
+          )}
+          <Pressable
+            style={[styles.bookButton, !canBook && styles.bookButtonDim]}
+            onPress={handleBook}
+            disabled={!canBook}
+          >
+            <Feather name="calendar" size={16} color="#FFFFFF" />
+            <Text style={styles.bookText}>{canBook ? 'Book inspection' : 'Not available'}</Text>
+          </Pressable>
+        </View>
       </View>
     </View>
   )
@@ -414,6 +441,17 @@ const makeStyles = (t: AppTheme) =>
   priceLabel: { fontSize: 11, fontFamily: 'PlusJakartaSans-Regular', color: t.muted },
   price: { fontSize: 20, fontFamily: 'PlusJakartaSans-Bold', color: t.text },
   priceUnit: { fontSize: 12, fontFamily: 'PlusJakartaSans-Regular', color: t.muted },
+    actions: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  chatButton: {
+    width: 50,
+    height: 50,
+    borderRadius: 25,
+    borderWidth: 1.5,
+    borderColor: AUTH.orange,
+    backgroundColor: 'rgba(255,133,0,0.12)',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
   bookButton: {
     height: 50,
     paddingHorizontal: 24,

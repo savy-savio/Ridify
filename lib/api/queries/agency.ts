@@ -2,6 +2,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { useAuthStore } from "../../../store/auth-store";
 import { queryClient } from "../../query-client";
 import { agencyApi } from "../agency";
+import type { KycExtras } from "../kyc-extras";
 import type { SubmitAgencyKycInput } from "../types";
 
 export const agencyKycKey = ["agency", "kyc"] as const;
@@ -19,7 +20,8 @@ export const useAgencyKyc = () => {
 /** Submit the job agency KYC form (multipart) */
 export const useSubmitAgencyKyc = () =>
   useMutation({
-    mutationFn: (input: SubmitAgencyKycInput) => agencyApi.submitKyc(input),
+    mutationFn: (input: SubmitAgencyKycInput & { extras?: KycExtras }) =>
+      agencyApi.submitKyc(input),
     onSuccess: (res) => {
       queryClient.setQueryData(agencyKycKey, res.data);
     },

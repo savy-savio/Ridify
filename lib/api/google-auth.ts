@@ -4,6 +4,7 @@ import * as WebBrowser from "expo-web-browser";
 import { useAuthStore } from "../../store/auth-store";
 import { ApiError } from "./client";
 import { api } from "./http";
+import { waitForServer } from "./warm-up";
 import type { LoginResponse } from "./types";
 
 // Closes the sign-in window when the app is opened from the browser (needed on web)
@@ -17,10 +18,13 @@ export const GOOGLE_START_URL = `${BASE_URL}/api/v1/user/google`;
 /**
  * The deep link the server redirects to when it is done
  * (MOBILE_APP_REDIRECT on the server). The app scheme "ridify" is set in app.json.
+ * To test in Expo Go, set EXPO_PUBLIC_GOOGLE_REDIRECT in .env to the same exp:// link
+ * the server uses; leave it out for development and production builds.
  *   success: ridify://google-auth?token=...
  *   failure: ridify://google-auth?error=Google%20authentication%20failed
  */
-export const GOOGLE_REDIRECT_URL = "ridify://google-auth";
+export const GOOGLE_REDIRECT_URL =
+  process.env.EXPO_PUBLIC_GOOGLE_REDIRECT || "ridify://google-auth";
 
 /** GET /api/v1/user/me: the signed-in user */
 interface MeResponse {
@@ -56,6 +60,9 @@ export const googleSignIn = async (): Promise<LoginResponse | null> => {
       "network",
     );
   }
+
+  // Wait for a sleeping server first, so the browser opens straight onto Google
+  await waitForServer();
 
   const result = await WebBrowser.openAuthSessionAsync(GOOGLE_START_URL, GOOGLE_REDIRECT_URL);
   if (result.type !== "success") return null; // cancelled or dismissed

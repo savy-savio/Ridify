@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
+import { authApi } from "../lib/api/auth";
 import { ApiError, setTokenGetter } from "../lib/api/client";
 import { setRefreshHandler, setUnauthorizedHandler } from "../lib/api/http";
-import { authApi } from "../lib/api/auth";
-import { queryClient } from "../lib/query-client";
 import { ChangePasswordRequest, LoginResponse } from "../lib/api/types";
+import { queryClient } from "../lib/query-client";
 import { useOnboardingStore } from "./onboarding-store";
 import { useSavedRoles } from "./saved-role-store";
 import { secureStateStorage } from "./storage";
@@ -59,6 +59,8 @@ export const useAuthStore = create<AuthState>()(
               searchingFor: me.searchingFor ?? null,
               roleForHome: me.roleForHome ?? null,
               roleForJob: me.roleForJob ?? null,
+              // the rental role ("owner" | "rentalUser") decides the rentals dashboard
+              roleForRental: me.roleForRental ?? null,
             },
           });
         }

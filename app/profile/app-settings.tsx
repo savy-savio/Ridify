@@ -1,9 +1,11 @@
-import { Feather, Ionicons } from "@expo/vector-icons";
+import type { AppTheme } from "@/constants/app-theme";
+import { useTheme, useThemedStyles } from "@/hooks/use-app-theme";
+import { Feather } from "@expo/vector-icons";
 import { Paths } from "expo-file-system";
 import * as Location from "expo-location";
 import { router } from "expo-router";
 import { StatusBar } from "expo-status-bar";
-import React, { ReactNode, useEffect, useState } from "react";
+import { ReactNode, useEffect, useState } from "react";
 import {
   Linking,
   Pressable,
@@ -15,13 +17,11 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { AUTH, AuthBackground } from "../../components/auth/auth-ui";
-import CurrencySheet, { CURRENCY_OPTIONS } from "../../components/sheets/currency-sheet";
-import LanguageSheet, { LANGUAGE_OPTIONS } from "../../components/sheets/language-sheet";
+import CurrencySheet from "../../components/sheets/currency-sheet";
+import LanguageSheet from "../../components/sheets/language-sheet";
 import type { SheetOption } from "../../components/sheets/option-sheet";
 import { useAppDialog } from "../../components/ui/app-dialog";
 import { useSettings } from "../context/settingscontext";
-import { useTheme, useThemedStyles } from '@/hooks/use-app-theme'
-import type { AppTheme } from '@/constants/app-theme'
 
 /* ----------------------------- Colours ----------------------------- */
 const ORANGE = AUTH.orange;
@@ -47,10 +47,8 @@ const clearAppCache = async () => {
 // ---------- reusable pieces ----------
 
 const SectionLabel = ({ children }: { children: string }) => {
-  const styles = useThemedStyles(makeStyles)
-  return (
-  <Text style={styles.sectionLabel}>{children}</Text>
-)
+  const styles = useThemedStyles(makeStyles);
+  return <Text style={styles.sectionLabel}>{children}</Text>;
 };
 
 interface RowProps {
@@ -76,8 +74,8 @@ const Row = ({
   switchDisabled,
   onPress,
 }: RowProps) => {
-  const { theme: t } = useTheme()
-  const styles = useThemedStyles(makeStyles)
+  const { theme: t } = useTheme();
+  const styles = useThemedStyles(makeStyles);
   const isSwitch = onSwitchChange !== undefined;
 
   const content = (
@@ -124,8 +122,8 @@ const Row = ({
 // ---------- screen ----------
 
 const AppSettingsScreen = () => {
-  const { theme: t } = useTheme()
-  const styles = useThemedStyles(makeStyles)
+  const { theme: t } = useTheme();
+  const styles = useThemedStyles(makeStyles);
   const { settings, updateSettings } = useSettings();
   const [picker, setPicker] = useState<"language" | "currency" | null>(null);
   const [clearing, setClearing] = useState(false);
@@ -215,7 +213,11 @@ const AppSettingsScreen = () => {
 
   return (
     <View style={styles.container}>
-      <StatusBar style={t.statusBar} backgroundColor={t.bgTop} translucent={false} />
+      <StatusBar
+        style={t.statusBar}
+        backgroundColor={t.bgTop}
+        translucent={false}
+      />
       <AuthBackground />
 
       <SafeAreaView style={{ flex: 1 }} edges={["top", "left", "right"]}>
@@ -226,7 +228,9 @@ const AppSettingsScreen = () => {
           </Pressable>
           <View style={styles.headerText}>
             <Text style={styles.headerTitle}>App settings</Text>
-            <Text style={styles.headerSubtitle}>Personalise your experience</Text>
+            <Text style={styles.headerSubtitle}>
+              Personalise your experience
+            </Text>
           </View>
         </View>
 
@@ -235,7 +239,7 @@ const AppSettingsScreen = () => {
           contentContainerStyle={styles.scrollContent}
         >
           {/* Notifications */}
-          <SectionLabel>NOTIFICATIONS</SectionLabel>
+          {/* <SectionLabel>NOTIFICATIONS</SectionLabel>
           <View style={styles.card}>
             <Row
               icon={<Feather name="bell" size={17} color={ORANGE} />}
@@ -262,12 +266,12 @@ const AppSettingsScreen = () => {
               onSwitchChange={(v) => updateSettings({ offers: v })}
               last
             />
-          </View>
+          </View> */}
 
           {/* Display & region */}
-          <SectionLabel>DISPLAY & REGION</SectionLabel>
+          <SectionLabel>DISPLAY</SectionLabel>
           <View style={styles.card}>
-            <Row
+            {/* <Row
               icon={<Feather name="globe" size={17} color={ORANGE} />}
               title="Language"
               subtitle={labelFor(LANGUAGE_OPTIONS, settings.language)}
@@ -278,11 +282,21 @@ const AppSettingsScreen = () => {
               title="Currency"
               subtitle={labelFor(CURRENCY_OPTIONS, settings.currency)}
               onPress={() => setPicker("currency")}
-            />
+            /> */}
             <Row
-              icon={<Feather name={settings.darkMode ? "moon" : "sun"} size={17} color={ORANGE} />}
+              icon={
+                <Feather
+                  name={settings.darkMode ? "moon" : "sun"}
+                  size={17}
+                  color={ORANGE}
+                />
+              }
               title="Dark mode"
-              subtitle={settings.darkMode ? "On: easy on the eyes at night" : "Off: light appearance"}
+              subtitle={
+                settings.darkMode
+                  ? "On: easy on the eyes at night"
+                  : "Off: light appearance"
+              }
               switchValue={settings.darkMode}
               onSwitchChange={(v) => updateSettings({ darkMode: v })}
               last
@@ -290,7 +304,7 @@ const AppSettingsScreen = () => {
           </View>
 
           {/* Data */}
-          <SectionLabel>DATA</SectionLabel>
+          {/* <SectionLabel>DATA</SectionLabel>
           <View style={styles.card}>
             <Row
               icon={<Feather name="map-pin" size={17} color={ORANGE} />}
@@ -313,7 +327,7 @@ const AppSettingsScreen = () => {
               onPress={clearing ? undefined : handleClearCache}
               last
             />
-          </View>
+          </View> */}
         </ScrollView>
 
         {/* Language / currency bottom sheets */}
@@ -340,82 +354,86 @@ export default AppSettingsScreen;
 
 const makeStyles = (t: AppTheme) =>
   StyleSheet.create({
-  container: { flex: 1, backgroundColor: t.bg },
+    container: { flex: 1, backgroundColor: t.bg },
 
-  header: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-    paddingHorizontal: 20,
-    paddingTop: 8,
-    paddingBottom: 12,
-  },
-  circleButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: t.card,
-    borderWidth: 1,
-    borderColor: t.cardBorder,
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  headerText: { flex: 1 },
-  headerTitle: { fontSize: 18, fontFamily: "PlusJakartaSans-Bold", color: t.text },
-  headerSubtitle: {
-    fontSize: 12,
-    fontFamily: "PlusJakartaSans-Regular",
-    color: t.muted,
-    marginTop: 1,
-  },
+    header: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 12,
+      paddingHorizontal: 20,
+      paddingTop: 8,
+      paddingBottom: 12,
+    },
+    circleButton: {
+      width: 40,
+      height: 40,
+      borderRadius: 20,
+      backgroundColor: t.card,
+      borderWidth: 1,
+      borderColor: t.cardBorder,
+      justifyContent: "center",
+      alignItems: "center",
+    },
+    headerText: { flex: 1 },
+    headerTitle: {
+      fontSize: 18,
+      fontFamily: "PlusJakartaSans-Bold",
+      color: t.text,
+    },
+    headerSubtitle: {
+      fontSize: 12,
+      fontFamily: "PlusJakartaSans-Regular",
+      color: t.muted,
+      marginTop: 1,
+    },
 
-  scrollContent: { paddingHorizontal: 20, paddingTop: 12, paddingBottom: 40 },
-  sectionLabel: {
-    marginBottom: 10,
-    marginLeft: 4,
-    fontFamily: "PlusJakartaSans-Bold",
-    fontSize: 12,
-    letterSpacing: 1.5,
-    color: t.w(0.5),
-  },
-  card: {
-    borderRadius: 22,
-    backgroundColor: t.card,
-    borderWidth: 1,
-    borderColor: t.cardBorder,
-    overflow: "hidden",
-    marginBottom: 26,
-  },
-  row: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 14,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    minHeight: 64,
-    borderBottomWidth: 1,
-    borderBottomColor: t.w(0.07),
-  },
-  rowLast: { borderBottomWidth: 0 },
-  iconCircle: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: "rgba(255,133,0,0.14)",
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  rowText: { flex: 1 },
-  rowTitle: {
-    fontSize: 15,
-    fontFamily: "PlusJakartaSans-SemiBold",
-    color: t.text,
-  },
-  rowSubtitle: {
-    fontSize: 12,
-    fontFamily: "PlusJakartaSans-Regular",
-    color: t.muted,
-    marginTop: 2,
-  },
-  switchDisabled: { opacity: 0.5 },
-});
+    scrollContent: { paddingHorizontal: 20, paddingTop: 12, paddingBottom: 40 },
+    sectionLabel: {
+      marginBottom: 10,
+      marginLeft: 4,
+      fontFamily: "PlusJakartaSans-Bold",
+      fontSize: 12,
+      letterSpacing: 1.5,
+      color: t.w(0.5),
+    },
+    card: {
+      borderRadius: 22,
+      backgroundColor: t.card,
+      borderWidth: 1,
+      borderColor: t.cardBorder,
+      overflow: "hidden",
+      marginBottom: 26,
+    },
+    row: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 14,
+      paddingHorizontal: 16,
+      paddingVertical: 12,
+      minHeight: 64,
+      borderBottomWidth: 1,
+      borderBottomColor: t.w(0.07),
+    },
+    rowLast: { borderBottomWidth: 0 },
+    iconCircle: {
+      width: 38,
+      height: 38,
+      borderRadius: 19,
+      backgroundColor: "rgba(255,133,0,0.14)",
+      justifyContent: "center",
+      alignItems: "center",
+    },
+    rowText: { flex: 1 },
+    rowTitle: {
+      fontSize: 15,
+      fontFamily: "PlusJakartaSans-SemiBold",
+      color: t.text,
+    },
+    rowSubtitle: {
+      fontSize: 12,
+      fontFamily: "PlusJakartaSans-Regular",
+      color: t.muted,
+      marginTop: 2,
+    },
+    switchDisabled: { opacity: 0.5 },
+  });

@@ -1,6 +1,7 @@
 import { isApiError } from "./client";
 import { toFile, toOrgSize } from "./employer";
 import { api } from "./http";
+import { appendKycExtras, type KycExtras } from "./kyc-extras";
 import type {
   AgencyKyc,
   AgencyKycResponse,
@@ -9,7 +10,7 @@ import type {
 
 export const agencyApi = {
   /** POST /api/v1/agency/jobAgencyKyc (multipart) */
-  submitKyc: (input: SubmitAgencyKycInput) => {
+  submitKyc: (input: SubmitAgencyKycInput & { extras?: KycExtras }) => {
     const form = new FormData();
     form.append("fullLegalName", input.fullLegalName.trim());
     form.append("jobTitle", input.jobTitle.trim());
@@ -26,6 +27,7 @@ export const agencyApi = {
     form.append("identification", toFile(input.identification, "identification.jpg"));
     form.append("selfie", toFile(input.selfie, "selfie.jpg"));
     form.append("businessDocument", toFile(input.businessDocument, "business-document.jpg"));
+    appendKycExtras(form, input.extras, toFile); // the new company details
     return api.post<AgencyKycResponse>("/api/v1/agency/jobAgencyKyc", form);
   },
 

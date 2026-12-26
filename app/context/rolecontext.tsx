@@ -6,6 +6,8 @@ export type UserRole =
   | 'work'
   | 'employer'
   | 'artisan'
+  | 'rentalUser'
+  | 'owner'
   | null
 
 interface RoleContextValue {

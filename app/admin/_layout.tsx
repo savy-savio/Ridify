@@ -20,6 +20,11 @@ export default function AdminLayout() {
       <Stack.Screen name="inspections" />
       <Stack.Screen name="jobs" />
       <Stack.Screen name="job/[id]" />
+      <Stack.Screen name="rentals" />
+      <Stack.Screen name="rental/[id]" />
+      <Stack.Screen name="rental-vendor/[id]" />
+      <Stack.Screen name="rental-kyc" />
+      <Stack.Screen name="rental-kyc/[id]" />
       <Stack.Screen name="notifications" />
       <Stack.Screen name="personal-information" />
     </Stack>

@@ -1,11 +1,12 @@
+import { useTheme } from "@/hooks/use-app-theme";
 import { Feather } from "@expo/vector-icons";
 import { Tabs } from "expo-router";
 import { useEffect } from "react";
 import { Platform, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AUTH } from "../../components/auth/auth-ui";
+import { chatTabBadge, useChatUnread } from "../../lib/use-chat-unread";
 import { useRole } from "../context/rolecontext";
-import { useTheme } from "@/hooks/use-app-theme";
 
 const ICONS: Record<string, keyof typeof Feather.glyphMap> = {
   home: "home",
@@ -33,6 +34,7 @@ const TabIcon = ({
 
 export default function UserDashboardLayout() {
   const { theme: t } = useTheme();
+  const { total: unreadChats } = useChatUnread(); // new messages waiting
   const insets = useSafeAreaInsets();
   const { role, setRole } = useRole();
 
@@ -50,6 +52,7 @@ export default function UserDashboardLayout() {
       name={name}
       options={{
         title,
+        ...(name === "chats" ? chatTabBadge(unreadChats) : {}),
         tabBarIcon: ({ color, focused }) => (
           <TabIcon name={ICONS[name]} color={color} focused={focused} />
         ),
@@ -83,10 +86,13 @@ export default function UserDashboardLayout() {
       }}
     >
       {tab("home", "Homes")}
-      {tab("jobs", "Jobs")}
       {tab("saved", "Saved")}
       {tab("chats", "Chats")}
       {tab("profile", "Profile")}
+
+      {/* Not tabs: the Jobs tab was removed, and Rentals opens from the Rentals advert */}
+      <Tabs.Screen name="jobs" options={{ href: null }} />
+      <Tabs.Screen name="rentals" options={{ href: null }} />
     </Tabs>
   );
 }

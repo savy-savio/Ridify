@@ -16,6 +16,7 @@ export interface Profile {
   searchingFor?: string | null;
   roleForHome?: string | null;
   roleForJob?: string | null;
+  roleForRental?: string | null;
 }
 
 interface UserState {
@@ -42,6 +43,7 @@ const EMPTY_PROFILE: Profile = {
   searchingFor: null,
   roleForHome: null,
   roleForJob: null,
+  roleForRental: null,
 };
 
 export const useUserStore = create<UserState>()(
@@ -67,6 +69,8 @@ export const useUserStore = create<UserState>()(
               res.info?.roleForHome ?? get().profile?.roleForHome ?? null,
             roleForJob:
               res.info?.roleForJob ?? get().profile?.roleForJob ?? null,
+            roleForRental:
+              res.info?.roleForRental ?? get().profile?.roleForRental ?? null,
           };
           set({ profile });
           return profile;
@@ -76,8 +80,13 @@ export const useUserStore = create<UserState>()(
       },
 
       updateProfile: async (input) => {
-        const res = await userApi.updateUser(input);
         const current = get().profile ?? EMPTY_PROFILE;
+        // always send the name: the server writes it into the "... updated their profile"
+        // notification, and it says "undefined" when only a photo is sent
+        const res = await userApi.updateUser({
+          ...input,
+          fullName: input.fullName?.trim() || current.fullName,
+        });
         const profile: Profile = {
           ...current,
           fullName: res.data?.fullName ?? input.fullName ?? current.fullName,

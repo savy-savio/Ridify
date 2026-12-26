@@ -1,10 +1,13 @@
-import { Feather, Ionicons } from "@expo/vector-icons";
+import type { AppTheme } from "@/constants/app-theme";
+import { useTheme, useThemedStyles } from "@/hooks/use-app-theme";
+import { Feather } from "@expo/vector-icons";
+import { Image } from "expo-image";
+import { LinearGradient } from "expo-linear-gradient";
 import { Href, router } from "expo-router";
 import { StatusBar } from "expo-status-bar";
-import React, { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  ActivityIndicator,
-  Image,
+  ImageSourcePropType,
   Modal,
   Pressable,
   RefreshControl,
@@ -13,12 +16,16 @@ import {
   Text,
   TextInput,
   View,
+  useWindowDimensions,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import {
+  SafeAreaView,
+  useSafeAreaInsets,
+} from "react-native-safe-area-context";
 import { AUTH, AuthBackground } from "../../components/auth/auth-ui";
+import { HomeCard, type HomeCardData } from "../../components/home/home-card";
+import { RentalGridSkeleton } from "../../components/rental/rental-skeletons";
 import { getErrorMessage } from "../../lib/api/client";
-import DashboardExtras from "../../components/home/dashboard-extras";
-import { firstImage } from "../../lib/image";
 import { useSavedToggle } from "../../lib/api/queries/saved";
 import {
   usePropertiesByCategory,
@@ -26,29 +33,57 @@ import {
   useUserDashboard,
 } from "../../lib/api/queries/userProperties";
 import type { PropertyCategory } from "../../lib/api/types";
-import { useUnreadNotificationCount } from "../../lib/api/queries/notification";
-import { useUserStore } from "../../store/user-store";
-import { useTheme, useThemedStyles } from '@/hooks/use-app-theme'
-import type { AppTheme } from '@/constants/app-theme'
+import { firstImage } from "../../lib/image";
 
-/* ----------------------------- Colours ----------------------------- */
 const ORANGE = AUTH.orange;
+const SIDE = 20;
+const GAP = 12;
 
 /* ------------------------------- Data ------------------------------- */
 // "all" shows the home dashboard; the others call getPropertiesByCategory
 type CategoryId = "all" | PropertyCategory;
 type SortId = "recommended" | "low" | "high";
 
-const CATEGORIES: {
-  id: CategoryId;
+/** A photo from Unsplash (free to use under the Unsplash License), sized for a tile */
+const unsplash = (photoId: string) => ({
+  uri: `https://images.unsplash.com/${photoId}?auto=format&fit=crop&w=600&q=70`,
+});
+
+/**
+ * The four category tiles, with real photos.
+ * The icon shows behind each photo, so a tile still looks right if a photo cannot load.
+ */
+const TILES: {
+  id: PropertyCategory;
   label: string;
   icon: keyof typeof Feather.glyphMap;
+  image: ImageSourcePropType;
 }[] = [
-  { id: "all", label: "All", icon: "grid" },
-  { id: "apartment", label: "Apartment", icon: "home" },
-  { id: "studio", label: "Studio", icon: "square" },
-  { id: "serviced", label: "Serviced", icon: "star" },
-  { id: "shop", label: "Shop", icon: "shopping-bag" },
+  {
+    id: "apartment",
+    label: "Apartment",
+    icon: "home",
+    image: unsplash("photo-1766321258844-6541b34b2940"),
+  },
+  {
+    id: "studio",
+    label: "Studio",
+    icon: "square",
+    image: unsplash("photo-1683181181112-6ba857b1d2a9"),
+  },
+  {
+    id: "serviced",
+    label: "Serviced",
+    icon: "star",
+    // a photo that is already in the app
+    image: require("../../assets/onboarding/onboarding1.jpg"),
+  },
+  {
+    id: "shop",
+    label: "Shop",
+    icon: "shopping-bag",
+    image: unsplash("photo-1612012060786-58a0bf29474c"),
+  },
 ];
 
 const SORTS: { id: SortId; label: string }[] = [
@@ -58,39 +93,11 @@ const SORTS: { id: SortId; label: string }[] = [
 ];
 
 /** One card on the screen, whichever endpoint it came from */
-interface HomeItem {
-  id: string;
-  title: string;
-  location: string;
-  price: number;
-  image?: string; // only the dashboard sends photos
-  tag?: string; // category label (category endpoint only)
-  beds?: number;
-  baths?: number;
-  area?: number;
-  verified?: boolean; // the landlord passed verification
+interface HomeItem extends HomeCardData {
   views?: number; // how many times the home was viewed
 }
 
 /* ------------------------------ Helpers ------------------------------ */
-const greeting = () => {
-  const hour = new Date().getHours();
-  if (hour < 12) return "Good morning";
-  if (hour < 17) return "Good afternoon";
-  return "Good evening";
-};
-
-const initialsOf = (name: string) =>
-  name
-    .trim()
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((part) => part[0]?.toUpperCase() ?? "")
-    .join("") || "A";
-
-const formatPrice = (n: number) =>
-  `₦${String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ",")}/year`;
-
 const place = (city?: string, state?: string) =>
   [city, state].filter(Boolean).join(", ");
 
@@ -120,175 +127,51 @@ const isHidden = (p: {
 }) => {
   if (p.isDeleted || p.archive) return true;
   const status = (p.status ?? "").replace(/[\s_-]/g, "").toLowerCase();
-  return status === "unavailable" || status === "notavailable" || status === "rented" || status === "sold";
-};
-
-/* ------------------------------ Pieces ------------------------------ */
-const PropertyRow = ({
-  item,
-  favorite,
-  onToggleFavorite,
-}: {
-  item: HomeItem;
-  favorite: boolean;
-  onToggleFavorite: () => void;
-}) => {
-  const { theme: t } = useTheme()
-  const styles = useThemedStyles(makeStyles)
   return (
-    <Pressable
-      style={styles.rowCard}
-      onPress={() =>
-        router.push({ pathname: "/property/[id]", params: { id: item.id } })
-      }
-    >
-      {item.image ? (
-        <Image source={{ uri: item.image }} style={styles.rowImage} />
-      ) : (
-        <View style={styles.rowImagePlaceholder}>
-          <Feather name="home" size={26} color={t.w(0.35)} />
-        </View>
-      )}
-      <View style={styles.rowContent}>
-        {!!item.tag && (
-          <View style={styles.typeRow}>
-            <Text style={styles.typeText}>{item.tag.toUpperCase()}</Text>
-          </View>
-        )}
-        <Text style={styles.rowTitle} numberOfLines={1}>
-          {item.title}
-        </Text>
-        <View style={styles.locationRow}>
-          <Feather name="map-pin" size={11} color={t.muted} />
-          <Text style={styles.locationText} numberOfLines={1}>
-            {item.location}
-          </Text>
-        </View>
-        <View style={styles.rowFooter}>
-          <Text style={styles.rowPrice}>{formatPrice(item.price)}</Text>
-          {!!item.beds && !!item.baths && (
-            <Text style={styles.rowSpecs}>
-              {item.beds}bd · {item.baths}ba
-            </Text>
-          )}
-        </View>
-      </View>
-      <Pressable style={styles.rowHeart} onPress={onToggleFavorite} hitSlop={8}>
-        <Ionicons
-          name={favorite ? "heart" : "heart-outline"}
-          size={20}
-          color={favorite ? ORANGE : t.w(0.7)}
-        />
-      </Pressable>
-    </Pressable>
-  )
-};
-
-const FeaturedCard = ({
-  item,
-  favorite,
-  onToggleFavorite,
-}: {
-  item: HomeItem;
-  favorite: boolean;
-  onToggleFavorite: () => void;
-}) => {
-  const { theme: t } = useTheme()
-  const styles = useThemedStyles(makeStyles)
-  return (
-    <Pressable
-      style={styles.featuredCard}
-      onPress={() =>
-        router.push({ pathname: "/property/[id]", params: { id: item.id } })
-      }
-    >
-      <View style={styles.featuredImageWrapper}>
-        {item.image ? (
-          <Image source={{ uri: item.image }} style={styles.featuredImage} />
-        ) : (
-          <View
-            style={[
-              styles.featuredImage,
-              { alignItems: "center", justifyContent: "center", backgroundColor: t.w(0.06) },
-            ]}
-          >
-            <Feather name="home" size={30} color={t.w(0.35)} />
-          </View>
-        )}
-        {item.verified && (
-          <View style={styles.verifiedBadge}>
-            <Feather name="check-circle" size={12} color={t.green} />
-            <Text style={styles.verifiedBadgeText}>Verified</Text>
-          </View>
-        )}
-        <Pressable style={styles.heartButton} onPress={onToggleFavorite} hitSlop={8}>
-          <Ionicons
-            name={favorite ? "heart" : "heart-outline"}
-            size={20}
-            color={favorite ? ORANGE : "#FFFFFF"}
-          />
-        </Pressable>
-        <View style={styles.priceBadge}>
-          <Text style={styles.priceBadgeText}>{formatPrice(item.price)}</Text>
-        </View>
-      </View>
-
-      <View style={styles.featuredContent}>
-        <View style={styles.featuredTitleRow}>
-          <Text style={styles.featuredTitle} numberOfLines={1}>
-            {item.title}
-          </Text>
-        </View>
-        <View style={styles.locationRow}>
-          <Feather name="map-pin" size={12} color={t.muted} />
-          <Text style={styles.locationText} numberOfLines={1}>
-            {item.location}
-          </Text>
-        </View>
-        {(!!item.beds || !!item.baths || !!item.area) && (
-          <View style={styles.specsRow}>
-            {!!item.beds && (
-              <View style={styles.specItem}>
-                <Feather name="grid" size={12} color={t.muted} />
-                <Text style={styles.specText}>{item.beds} bd</Text>
-              </View>
-            )}
-            {!!item.baths && (
-              <View style={styles.specItem}>
-                <Feather name="droplet" size={12} color={t.muted} />
-                <Text style={styles.specText}>{item.baths} ba</Text>
-              </View>
-            )}
-            {!!item.area && <Text style={styles.specText}>{item.area} ft²</Text>}
-          </View>
-        )}
-      </View>
-    </Pressable>
-  )
+    status === "unavailable" ||
+    status === "notavailable" ||
+    status === "rented" ||
+    status === "sold"
+  );
 };
 
 /* ------------------------------- Screen ------------------------------- */
-const Home = () => {
-  const { theme: t } = useTheme()
-  const styles = useThemedStyles(makeStyles)
-  const profile = useUserStore((s) => s.profile);
-  const unreadNotifications = useUnreadNotificationCount().data ?? 0;
-  const name = profile?.fullName || "Welcome";
-  const avatarUri = firstImage(profile?.image);
+/**
+ * Homes, inside the employer dashboard (a hidden tab):
+ * the same layout as the Rentals page.
+ */
+const EmployerHomes = () => {
+  const { theme: t } = useTheme();
+  const styles = useThemedStyles(makeStyles);
+  const insets = useSafeAreaInsets();
+  /** text / icon colour on the header (white on the dark navy, ink on the light header) */
+  const ink = t.isDark ? "#FFFFFF" : "#001D40";
+  const { width } = useWindowDimensions();
 
-  const [query, setQuery] = useState("");
+  const [search, setSearch] = useState("");
   const [category, setCategory] = useState<CategoryId>("all");
   const [sort, setSort] = useState<SortId>("recommended");
-  const [showSheet, setShowSheet] = useState(false);
+  const [sortOpen, setSortOpen] = useState(false);
   // hearts are saved on the server (POST saveProperty / DELETE unSaveProperty)
   const saved = useSavedToggle();
+
+  // picking a category scrolls down to the results
+  const scrollRef = useRef<ScrollView>(null);
+  const resultsY = useRef(0);
+  const selectCategory = (id: CategoryId) => {
+    setCategory(id);
+    scrollRef.current?.scrollTo({
+      y: Math.max(0, resultsY.current - 8),
+      animated: true,
+    });
+  };
 
   // wait a moment after typing before asking the server
   const [debounced, setDebounced] = useState("");
   useEffect(() => {
-    const id = setTimeout(() => setDebounced(query.trim()), 400);
+    const id = setTimeout(() => setDebounced(search.trim()), 400);
     return () => clearTimeout(id);
-  }, [query]);
+  }, [search]);
   const searching = debounced.length >= 2;
 
   // Searching -> getByLocation. Otherwise "All" -> dashboard, or one category.
@@ -297,17 +180,25 @@ const Home = () => {
     searching || category === "all" ? undefined : category,
   );
   // with a category selected, the server searches inside that category
-  const search = useSearchProperties(
+  const serverSearch = useSearchProperties(
     debounced,
     category === "all" ? undefined : category,
   );
-  const source = searching ? search : category === "all" ? dashboard : byCategory;
-  const paged = searching ? search : category === "all" ? null : byCategory;
+  const source = searching
+    ? serverSearch
+    : category === "all"
+      ? dashboard
+      : byCategory;
+  const paged = searching
+    ? serverSearch
+    : category === "all"
+      ? null
+      : byCategory;
 
   const items: HomeItem[] = useMemo(() => {
     if (searching) {
       // server search results (already inside the chosen category)
-      return (search.data?.pages ?? [])
+      return (serverSearch.data?.pages ?? [])
         .flatMap((pg) => pg.data)
         .filter((p) => !isHidden(p))
         .map((p) => ({
@@ -321,20 +212,22 @@ const Home = () => {
         }));
     }
     if (category === "all") {
-      return (dashboard.data?.homes ?? [])
-        // the dashboard can still send deleted, archived or unavailable homes
-        .filter((p) => !isHidden(p))
-        .map((p) => ({
-          id: p._id,
-          title: p.title,
-          location: place(p.city, p.state),
-          price: toNumber(p.rent), // the server sends rent as text, e.g. "2000000"
-          verified: !!p.landLordKycId,
-          views: p.totalViews,
-          image: firstImage(p.gallery),
-          ...specsOf(p),
-          tag: p.category ? titleCase(p.category) : undefined,
-        }));
+      return (
+        (dashboard.data?.homes ?? [])
+          // the dashboard can still send deleted, archived or unavailable homes
+          .filter((p) => !isHidden(p))
+          .map((p) => ({
+            id: p._id,
+            title: p.title,
+            location: place(p.city, p.state),
+            price: toNumber(p.rent), // the server sends rent as text, e.g. "2000000"
+            verified: !!p.landLordKycId,
+            views: p.totalViews,
+            image: firstImage(p.gallery),
+            ...specsOf(p),
+            tag: p.category ? titleCase(p.category) : undefined,
+          }))
+      );
     }
     return (byCategory.data?.pages ?? [])
       .flatMap((pg) => pg.data)
@@ -348,36 +241,42 @@ const Home = () => {
         ...specsOf(p),
         tag: titleCase(p.category),
       }));
-  }, [searching, category, dashboard.data, byCategory.data, search.data]);
+  }, [searching, category, dashboard.data, byCategory.data, serverSearch.data]);
 
   // a one-letter search filters what is loaded; real searches come from the server
   const results = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = search.trim().toLowerCase();
     let list = searching
       ? items
       : items.filter(
           (p) =>
             !q ||
-            [p.title, p.location, p.tag ?? ""].some((s) => s.toLowerCase().includes(q)),
+            [p.title, p.location, p.tag ?? ""].some((s) =>
+              s.toLowerCase().includes(q),
+            ),
         );
     if (sort === "low") list = [...list].sort((a, b) => a.price - b.price);
     if (sort === "high") list = [...list].sort((a, b) => b.price - a.price);
     return list;
-  }, [items, query, sort, searching]);
+  }, [items, search, sort, searching]);
 
-  const isFiltering = category !== "all" || query.trim().length > 0;
+  const isFiltering = category !== "all" || search.trim().length > 0;
 
   // On the plain "All" view the homes are split in two:
   //  - featured: the most viewed homes
   //  - recommended: everything else
   const { featured, recommended } = useMemo(() => {
-    if (isFiltering) return { featured: [] as HomeItem[], recommended: [] as HomeItem[] };
+    if (isFiltering)
+      return { featured: [] as HomeItem[], recommended: [] as HomeItem[] };
     const count = Math.min(4, Math.ceil(results.length / 2));
     const top = [...results]
       .sort((a, b) => (b.views ?? 0) - (a.views ?? 0))
       .slice(0, count);
     const ids = new Set(top.map((h) => h.id));
-    return { featured: top, recommended: results.filter((h) => !ids.has(h.id)) };
+    return {
+      featured: top,
+      recommended: results.filter((h) => !ids.has(h.id)),
+    };
   }, [results, isFiltering]);
 
   const toggleSave = (p: HomeItem) =>
@@ -388,88 +287,126 @@ const Home = () => {
       state: "",
       price: p.price,
     });
-  const sheetActive = sort !== "recommended";
+
   const loading = source.isLoading;
   const failed = source.isError && !loading;
   const refreshing = source.isRefetching && !paged?.isFetchingNextPage;
-  const hasMore = !!paged?.hasNextPage;
 
   const clearAll = () => {
-    setQuery("");
+    setSearch("");
     setCategory("all");
     setSort("recommended");
   };
 
+  const gridWidth = (width - SIDE * 2 - GAP) / 2;
+
+  const renderCard = (p: HomeItem) => (
+    <HomeCard
+      key={p.id}
+      item={p}
+      width={gridWidth}
+      saved={saved.isSaved(p.id)}
+      onToggleSave={() => toggleSave(p)}
+      onPress={() =>
+        router.push({ pathname: "/property/[id]", params: { id: p.id } })
+      }
+    />
+  );
+
+  const sectionTitle =
+    category !== "all"
+      ? `${titleCase(category)} homes`
+      : search.trim()
+        ? `Results for “${search.trim()}”`
+        : "All homes";
+
   return (
     <View style={styles.screen}>
-      <StatusBar style={t.statusBar} backgroundColor={t.bgTop} translucent={false} />
+      <StatusBar
+        style={t.isDark ? "light" : "dark"}
+        backgroundColor={t.isDark ? "#001D40" : "#FFFFFF"}
+        translucent={false}
+      />
       <AuthBackground />
 
-      <SafeAreaView style={{ flex: 1 }} edges={["top", "left", "right"]}>
-        {/* Fixed at the top: greeting, notifications and search */}
-        <View style={styles.fixedTop}>
-          <View style={styles.header}>
-            <Pressable style={styles.profileRow} onPress={() => router.push("/employerdashboard/profile" as Href)}>
-              {avatarUri ? (
-                <Image source={{ uri: avatarUri }} style={styles.avatar} />
-              ) : (
-                <View style={[styles.avatar, styles.avatarFallback]}>
-                  <Text style={styles.avatarText}>{initialsOf(name)}</Text>
-                </View>
-              )}
-              <View style={{ flex: 1 }}>
-                <Text style={styles.greeting}>{greeting()}</Text>
-                <Text style={styles.name} numberOfLines={1}>
-                  {name}
-                </Text>
-              </View>
-            </Pressable>
+      <SafeAreaView style={{ flex: 1 }} edges={["left", "right"]}>
+        {/* Welcome header */}
+        <LinearGradient
+          colors={t.isDark ? ["#001D40", "#1C2435"] : ["#FFFFFF", "#FFF1E0"]}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 1 }}
+          style={[styles.hero, { paddingTop: insets.top + 14 }]}
+        >
+          <View style={styles.heroBlobA} />
+          <View style={styles.heroBlobB} />
 
+          {/* back + title (Homes is opened from the dashboard, it is not a tab) */}
+          <View style={styles.welcomeRow}>
             <Pressable
-              style={styles.bellButton}
-              onPress={() => router.push("/notifications")}
+              onPress={() =>
+                router.canGoBack()
+                  ? router.back()
+                  : router.navigate("/employerdashboard/home" as Href)
+              }
+              style={styles.roundBtn}
+              accessibilityLabel="Go back"
             >
-              <Feather name="bell" size={20} color={t.text} />
-              {unreadNotifications > 0 && (
-                <View style={styles.bellBadge}>
-                  <Text style={styles.bellBadgeText}>
-                    {unreadNotifications > 9 ? "9+" : unreadNotifications}
-                  </Text>
-                </View>
-              )}
+              <Feather name="chevron-left" size={20} color={ink} />
             </Pressable>
+            <Text style={styles.welcomeName} numberOfLines={1}>
+              Homes
+            </Text>
           </View>
 
-          <View style={styles.searchRow}>
-            <View style={styles.searchInputWrapper}>
-              <Feather name="search" size={18} color={t.muted} />
-              <TextInput
-                style={styles.searchInput}
-                placeholder="Search Lekki, Ikeja, Wuse 2..."
-                placeholderTextColor={t.w(0.4)}
-                selectionColor={ORANGE}
-                value={query}
-                onChangeText={setQuery}
-                autoCorrect={false}
-                returnKeyType="search"
-              />
-              {query.length > 0 && (
-                <Pressable onPress={() => setQuery("")} hitSlop={10}>
-                  <Feather name="x-circle" size={18} color={t.muted} />
-                </Pressable>
-              )}
-            </View>
-            <Pressable style={styles.filterButton} onPress={() => setShowSheet(true)}>
-              <Feather name="sliders" size={18} color="#FFFFFF" />
-              {sheetActive && <View style={styles.filterDot} />}
+          {/* headline */}
+          <Text style={styles.eyebrow} numberOfLines={1} adjustsFontSizeToFit>
+            VERIFIED HOMES. TRUSTED LANDLORDS.
+          </Text>
+          <Text style={styles.heading} numberOfLines={1} adjustsFontSizeToFit>
+            Find Your Next <Text style={{ color: ORANGE }}>Home</Text>
+          </Text>
+
+          {/* search */}
+          <View style={styles.searchBox}>
+            <Feather name="search" size={18} color="#8A93A5" />
+            <TextInput
+              value={search}
+              onChangeText={setSearch}
+              placeholder="Search Lekki, Ikeja, Wuse 2..."
+              placeholderTextColor="#8A93A5"
+              style={styles.searchInput}
+              autoCorrect={false}
+              returnKeyType="search"
+            />
+            {!!search && (
+              <Pressable onPress={() => setSearch("")} hitSlop={10}>
+                <Feather name="x" size={16} color="#8A93A5" />
+              </Pressable>
+            )}
+          </View>
+
+          {/* sort + saved */}
+          <View style={styles.locRow}>
+            <Pressable
+              style={styles.locSelect}
+              onPress={() => setSortOpen(true)}
+            >
+              <View style={styles.pinCircle}>
+                <Feather name="sliders" size={14} color={ORANGE} />
+              </View>
+              <Text style={styles.locText} numberOfLines={1}>
+                {SORTS.find((s) => s.id === sort)?.label}
+              </Text>
+              <Feather name="chevron-down" size={18} color={ink} />
             </Pressable>
           </View>
-        </View>
+        </LinearGradient>
 
         <ScrollView
+          ref={scrollRef}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
-          contentContainerStyle={styles.scrollContent}
+          contentContainerStyle={styles.content}
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
@@ -478,569 +415,603 @@ const Home = () => {
             />
           }
         >
-          {/* Category pills */}
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.categoryRow}
-          >
-            {CATEGORIES.map((c) => {
-              const selected = category === c.id;
+          {/* Categories */}
+          <View style={styles.sectionHead}>
+            <Text style={styles.sectionTitle}>Browse categories</Text>
+            <Pressable onPress={() => selectCategory("all")} hitSlop={10}>
+              <Text
+                style={[
+                  styles.sectionLink,
+                  category === "all" && { opacity: 0.5 },
+                ]}
+              >
+                All
+              </Text>
+            </Pressable>
+          </View>
+          <View style={styles.tiles}>
+            {TILES.map((c) => {
+              const on = category === c.id;
               return (
                 <Pressable
                   key={c.id}
-                  style={[styles.categoryPill, selected && styles.categoryPillSelected]}
-                  onPress={() => setCategory(c.id)}
+                  onPress={() => selectCategory(on ? "all" : c.id)}
+                  style={[styles.tile, styles.tileWide, on && styles.tileOn]}
                 >
-                  <Feather
-                    name={c.icon}
-                    size={14}
-                    color={selected ? "#FFFFFF" : t.w(0.8)}
-                  />
+                  <View style={styles.tileImg}>
+                    <View style={styles.tileIcon}>
+                      <Feather name={c.icon} size={28} color={ORANGE} />
+                    </View>
+                    <Image
+                      source={c.image}
+                      style={StyleSheet.absoluteFill}
+                      contentFit="cover"
+                      transition={200}
+                    />
+                  </View>
                   <Text
-                    style={[styles.categoryText, selected && styles.categoryTextSelected]}
+                    style={[styles.tileText, on && styles.tileTextOn]}
+                    numberOfLines={1}
                   >
                     {c.label}
                   </Text>
                 </Pressable>
               );
             })}
-          </ScrollView>
+          </View>
 
-          {loading ? (
-            <View style={styles.centerBox}>
-              <ActivityIndicator color={ORANGE} />
-              <Text style={styles.emptySub}>
-                {searching ? "Searching…" : "Loading homes…"}
-              </Text>
-            </View>
-          ) : failed ? (
-            <View style={styles.empty}>
-              <View style={styles.emptyIcon}>
-                <Feather name="wifi-off" size={26} color={ORANGE} />
-              </View>
-              <Text style={styles.emptyTitle}>Couldn’t load homes</Text>
-              <Text style={styles.emptySub}>{getErrorMessage(source.error)}</Text>
-              <Pressable style={styles.clearButton} onPress={() => source.refetch()}>
-                <Text style={styles.clearButtonText}>Try again</Text>
-              </Pressable>
-            </View>
-          ) : results.length === 0 ? (
-            <View style={styles.empty}>
-              <View style={styles.emptyIcon}>
-                <Feather name="search" size={26} color={ORANGE} />
-              </View>
-              <Text style={styles.emptyTitle}>
-                {isFiltering ? "No homes match" : "No homes yet"}
-              </Text>
-              <Text style={styles.emptySub}>
-                {isFiltering
-                  ? "Try a different search or category."
-                  : "Listings will show up here as landlords publish them."}
-              </Text>
-              {isFiltering && (
-                <Pressable style={styles.clearButton} onPress={clearAll}>
-                  <Text style={styles.clearButtonText}>Clear filters</Text>
-                </Pressable>
-              )}
-            </View>
-          ) : (
-            <>
-              {isFiltering ? (
-                <>
-                  <View style={styles.sectionHeader}>
-                    <Text style={styles.sectionTitle}>
-                      {`${results.length} ${results.length === 1 ? "home" : "homes"} found`}
-                    </Text>
-                    <Pressable onPress={clearAll} hitSlop={10}>
-                      <Text style={styles.seeAllText}>Clear</Text>
-                    </Pressable>
-                  </View>
-                  <View style={styles.rowList}>
-                    {results.map((p) => (
-                      <PropertyRow
-                        key={p.id}
-                        item={p}
-                        favorite={saved.isSaved(p.id)}
-                        onToggleFavorite={() => toggleSave(p)}
-                      />
-                    ))}
-                  </View>
-                </>
-              ) : (
-                <>
-                  {/* Featured properties */}
-                  <View style={styles.sectionHeader}>
-                    <View>
-                      <Text style={styles.sectionTitle}>Featured properties</Text>
-                      <Text style={styles.sectionSubtitle}>Most viewed homes</Text>
-                    </View>
-                    <Pressable onPress={() => router.push("/all-homes" as Href)} hitSlop={10}>
-                      <Text style={styles.seeAllText}>See all</Text>
-                    </Pressable>
-                  </View>
-                  <ScrollView
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                    contentContainerStyle={styles.featuredRow}
-                  >
-                    {featured.map((p) => (
-                      <FeaturedCard
-                        key={p.id}
-                        item={p}
-                        favorite={saved.isSaved(p.id)}
-                        onToggleFavorite={() => toggleSave(p)}
-                      />
-                    ))}
-                  </ScrollView>
-
-                  {/* Recommended for you */}
-                  {recommended.length > 0 && (
-                    <>
-                      <View style={styles.sectionHeader}>
-                        <Text style={styles.sectionTitle}>Recommended for you</Text>
-                      </View>
-                      <View style={styles.rowList}>
-                        {recommended.map((p) => (
-                          <PropertyRow
-                            key={p.id}
-                            item={p}
-                            favorite={saved.isSaved(p.id)}
-                            onToggleFavorite={() => toggleSave(p)}
-                          />
-                        ))}
-                      </View>
-                    </>
-                  )}
-                </>
-              )}
-
-              {hasMore && (
+          {/* Results (the page scrolls here when a category is picked) */}
+          <View
+            onLayout={(e) => {
+              resultsY.current = e.nativeEvent.layout.y;
+            }}
+          >
+            {loading ? (
+              <RentalGridSkeleton count={6} />
+            ) : failed ? (
+              <View style={styles.center}>
+                <View style={styles.emptyIcon}>
+                  <Feather name="wifi-off" size={24} color={ORANGE} />
+                </View>
+                <Text style={styles.emptyTitle}>Couldn’t load homes</Text>
+                <Text style={styles.emptySub}>
+                  {getErrorMessage(source.error)}
+                </Text>
                 <Pressable
-                  style={styles.loadMoreButton}
-                  onPress={() => paged?.fetchNextPage()}
-                  disabled={paged?.isFetchingNextPage}
+                  style={styles.retry}
+                  onPress={() => source.refetch()}
                 >
-                  {paged?.isFetchingNextPage ? (
-                    <ActivityIndicator color={ORANGE} />
-                  ) : (
-                    <Text style={styles.loadMoreText}>Load more</Text>
-                  )}
+                  <Text style={styles.retryText}>Try again</Text>
                 </Pressable>
-              )}
-            </>
-          )}
+              </View>
+            ) : results.length === 0 ? (
+              <View style={styles.center}>
+                <View style={styles.emptyIcon}>
+                  <Feather name="search" size={24} color={ORANGE} />
+                </View>
+                <Text style={styles.emptyTitle}>
+                  {isFiltering ? "No homes match" : "No homes yet"}
+                </Text>
+                <Text style={styles.emptySub}>
+                  {isFiltering
+                    ? "Try a different search or category."
+                    : "Listings will show up here as landlords publish them."}
+                </Text>
+                {isFiltering && (
+                  <Pressable style={styles.retry} onPress={clearAll}>
+                    <Text style={styles.retryText}>Clear filters</Text>
+                  </Pressable>
+                )}
+              </View>
+            ) : (
+              <>
+                {isFiltering ? (
+                  <>
+                    <View style={styles.sectionHead}>
+                      <Text style={styles.sectionTitle}>
+                        {`${sectionTitle} · ${results.length}`}
+                      </Text>
+                      <Pressable onPress={clearAll} hitSlop={10}>
+                        <Text style={styles.sectionLink}>Clear</Text>
+                      </Pressable>
+                    </View>
+                    <View style={styles.grid}>{results.map(renderCard)}</View>
+                  </>
+                ) : (
+                  <>
+                    {featured.length > 0 && (
+                      <>
+                        <View style={styles.sectionHead}>
+                          <Text style={styles.sectionTitle}>
+                            Featured homes
+                          </Text>
+                        </View>
+                        <View style={styles.grid}>
+                          {featured.map(renderCard)}
+                        </View>
+                      </>
+                    )}
+                    {recommended.length > 0 && (
+                      <>
+                        <View style={styles.sectionHead}>
+                          <Text style={styles.sectionTitle}>
+                            Recommended for you
+                          </Text>
+                        </View>
+                        <View style={styles.grid}>
+                          {recommended.map(renderCard)}
+                        </View>
+                      </>
+                    )}
+                  </>
+                )}
 
-          {/* Jobs and artisans from the dashboard (hidden while searching or filtering) */}
-          {!isFiltering && <DashboardExtras />}
+                {paged?.isFetchingNextPage && (
+                  <View style={{ marginTop: GAP }}>
+                    <RentalGridSkeleton count={2} withHeader={false} />
+                  </View>
+                )}
+
+                {!!paged?.hasNextPage && !paged?.isFetchingNextPage && (
+                  <Pressable
+                    style={styles.more}
+                    onPress={() => paged?.fetchNextPage()}
+                  >
+                    <Text style={styles.moreText}>Load more</Text>
+                  </Pressable>
+                )}
+              </>
+            )}
+          </View>
         </ScrollView>
       </SafeAreaView>
 
       {/* Sort */}
       <Modal
-        visible={showSheet}
+        visible={sortOpen}
         transparent
-        animationType="slide"
-        onRequestClose={() => setShowSheet(false)}
+        animationType="fade"
+        onRequestClose={() => setSortOpen(false)}
         statusBarTranslucent
       >
-        <Pressable style={styles.overlay} onPress={() => setShowSheet(false)}>
-          <Pressable style={styles.sheet} onPress={() => {}}>
-            <View style={styles.sheetHandle} />
-            <View style={styles.sheetHeader}>
-              <Text style={styles.sheetTitle}>Sort</Text>
-              <Pressable hitSlop={10} onPress={() => setSort("recommended")}>
-                <Text style={styles.seeAllText}>Reset</Text>
+        <Pressable style={styles.backdrop} onPress={() => setSortOpen(false)} />
+        <View style={[styles.sheet, { paddingBottom: insets.bottom + 16 }]}>
+          <View style={styles.handle} />
+          <Text style={styles.sheetTitle}>Sort by</Text>
+          {SORTS.map((s) => {
+            const on = s.id === sort;
+            return (
+              <Pressable
+                key={s.id}
+                style={[styles.option, on && styles.optionOn]}
+                onPress={() => {
+                  setSort(s.id);
+                  setSortOpen(false);
+                }}
+              >
+                <Text style={[styles.optionText, on && styles.optionTextOn]}>
+                  {s.label}
+                </Text>
+                {on && <Feather name="check" size={18} color={ORANGE} />}
               </Pressable>
-            </View>
-
-            <Text style={styles.sheetLabel}>SORT BY</Text>
-            {SORTS.map((s) => {
-              const selected = sort === s.id;
-              return (
-                <Pressable key={s.id} style={styles.sheetOption} onPress={() => setSort(s.id)}>
-                  <Text style={[styles.sheetOptionText, selected && styles.sheetOptionSelected]}>
-                    {s.label}
-                  </Text>
-                  {selected && <Feather name="check" size={18} color={ORANGE} />}
-                </Pressable>
-              );
-            })}
-
-            <Pressable
-              style={({ pressed }) => [styles.doneButton, pressed && { opacity: 0.9 }]}
-              onPress={() => setShowSheet(false)}
-            >
-              <Text style={styles.doneButtonText}>Show {results.length} homes</Text>
-            </Pressable>
-          </Pressable>
-        </Pressable>
+            );
+          })}
+        </View>
       </Modal>
     </View>
   );
 };
 
-export default Home;
+export default EmployerHomes;
 
 const makeStyles = (t: AppTheme) =>
   StyleSheet.create({
-  screen: { flex: 1, backgroundColor: t.bg },
+    screen: { flex: 1, backgroundColor: t.bg },
+    content: { paddingHorizontal: SIDE, paddingTop: 22, paddingBottom: 32 },
 
-  fixedTop: {
-    paddingHorizontal: 20,
-    paddingTop: 12,
-    paddingBottom: 14,
-    borderBottomWidth: 1,
-    borderBottomColor: t.w(0.06),
-  },
-  scrollContent: { paddingTop: 16, paddingBottom: 28 },
+    hero: {
+      width: "100%",
+      borderBottomLeftRadius: 30,
+      borderBottomRightRadius: 30,
+      paddingHorizontal: SIDE,
+      paddingBottom: 20,
+      overflow: "hidden",
+      zIndex: 2,
+      borderBottomWidth: t.isDark ? 0 : 1,
+      borderBottomColor: t.cardBorder,
+      shadowColor: "#001D40",
+      shadowOpacity: t.isDark ? 0.12 : 0.04,
+      shadowRadius: 6,
+      shadowOffset: { width: 0, height: 2 },
+      elevation: t.isDark ? 2 : 1,
+    },
+    heroBlobA: {
+      position: "absolute",
+      top: -70,
+      right: -60,
+      width: 190,
+      height: 190,
+      borderRadius: 95,
+      backgroundColor: t.isDark
+        ? "rgba(255,133,0,0.16)"
+        : "rgba(255,133,0,0.12)",
+    },
+    heroBlobB: {
+      position: "absolute",
+      bottom: -60,
+      left: -40,
+      width: 140,
+      height: 140,
+      borderRadius: 70,
+      backgroundColor: t.isDark
+        ? "rgba(255,255,255,0.05)"
+        : "rgba(0,29,64,0.04)",
+    },
+    welcomeRow: { flexDirection: "row", alignItems: "center", gap: 12 },
+    avatarRing: {
+      width: 54,
+      height: 54,
+      borderRadius: 27,
+      padding: 2.5,
+      borderWidth: 2,
+      borderColor: ORANGE,
+    },
+    avatarImg: { width: "100%", height: "100%", borderRadius: 24 },
+    avatarFallback: {
+      backgroundColor: "rgba(255,133,0,0.22)",
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    avatarText: {
+      fontFamily: "PlusJakartaSans-Bold",
+      fontSize: 16,
+      color: t.isDark ? "#FFB866" : "#E36F00",
+    },
+    welcomeSmall: {
+      fontFamily: "PlusJakartaSans-Medium",
+      fontSize: 12.5,
+      color: t.isDark ? "rgba(255,255,255,0.72)" : "#5D6577",
+    },
+    welcomeName: {
+      marginTop: 1,
+      fontFamily: "PlusJakartaSans-Bold",
+      fontSize: 19,
+      letterSpacing: -0.3,
+      color: t.isDark ? "#FFFFFF" : "#001D40",
+    },
+    roundBtn: {
+      width: 42,
+      height: 42,
+      borderRadius: 21,
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: t.isDark ? "rgba(255,255,255,0.12)" : "#FFFFFF",
+      borderWidth: 1,
+      borderColor: t.isDark ? "rgba(255,255,255,0.16)" : "#E5E7EB",
+    },
 
-  header: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    marginBottom: 16,
-  },
-  profileRow: { flex: 1, flexDirection: "row", alignItems: "center", gap: 12 },
-  avatar: { width: 48, height: 48, borderRadius: 24 },
-  avatarFallback: {
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "rgba(255,133,0,0.2)",
-    borderWidth: 1,
-    borderColor: "rgba(255,133,0,0.4)",
-  },
-  avatarText: { fontFamily: "PlusJakartaSans-Bold", fontSize: 16, color: t.accentText },
-  greeting: { fontFamily: "PlusJakartaSans-Regular", fontSize: 12, color: t.muted },
-  name: {
-    marginTop: 2,
-    fontFamily: "PlusJakartaSans-Bold",
-    fontSize: 17,
-    color: t.text,
-  },
-  bellButton: {
-    width: 46,
-    height: 46,
-    borderRadius: 23,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: t.card,
-    borderWidth: 1,
-    borderColor: t.cardBorder,
-  },
-  bellBadge: {
-    position: "absolute",
-    top: 7,
-    right: 7,
-    minWidth: 16,
-    height: 16,
-    borderRadius: 8,
-    paddingHorizontal: 3,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: ORANGE,
-  },
-  bellBadgeText: { fontFamily: "PlusJakartaSans-Bold", fontSize: 9, color: "#FFFFFF" },
+    bellBadge: {
+      position: "absolute",
+      top: -3,
+      right: -3,
+      minWidth: 17,
+      height: 17,
+      borderRadius: 9,
+      paddingHorizontal: 4,
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: ORANGE,
+      borderWidth: 1.5,
+      borderColor: t.isDark ? "#001D40" : "#FFFFFF",
+    },
+    bellBadgeText: {
+      fontFamily: "PlusJakartaSans-Bold",
+      fontSize: 9,
+      color: "#FFFFFF",
+    },
 
-  searchRow: { flexDirection: "row", gap: 12 },
-  searchInputWrapper: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    height: 52,
-    paddingHorizontal: 16,
-    borderRadius: 26,
-    backgroundColor: t.card,
-    borderWidth: 1,
-    borderColor: t.cardBorder,
-  },
-  searchInput: {
-    flex: 1,
-    padding: 0,
-    fontFamily: "PlusJakartaSans-Regular",
-    fontSize: 14,
-    color: t.text,
-  },
-  filterButton: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: ORANGE,
-    shadowColor: ORANGE,
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.3,
-    shadowRadius: 14,
-    elevation: 6,
-  },
-  filterDot: {
-    position: "absolute",
-    top: 12,
-    right: 12,
-    width: 9,
-    height: 9,
-    borderRadius: 5,
-    backgroundColor: "#FFFFFF",
-    borderWidth: 2,
-    borderColor: ORANGE,
-  },
+    eyebrow: {
+      marginTop: 22,
+      fontFamily: "PlusJakartaSans-SemiBold",
+      fontSize: 10.5,
+      letterSpacing: 0.6,
+      color: t.isDark ? "#FFA033" : "#E36F00",
+    },
+    heading: {
+      marginTop: 6,
+      marginBottom: 16,
+      fontFamily: "PlusJakartaSans-Bold",
+      fontSize: 27,
+      lineHeight: 34,
+      letterSpacing: -0.6,
+      color: t.isDark ? "#FFFFFF" : "#001D40",
+    },
 
-  categoryRow: { paddingHorizontal: 20, gap: 10, paddingBottom: 6 },
-  categoryPill: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 7,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 22,
-    backgroundColor: t.card,
-    borderWidth: 1,
-    borderColor: t.cardBorder,
-  },
-  categoryPillSelected: { backgroundColor: ORANGE, borderColor: ORANGE },
-  categoryText: {
-    fontFamily: "PlusJakartaSans-SemiBold",
-    fontSize: 13,
-    color: t.w(0.8),
-  },
-  categoryTextSelected: { color: "#FFFFFF" },
+    searchBox: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 10,
+      height: 52,
+      borderRadius: 16,
+      paddingHorizontal: 16,
+      backgroundColor: "#FFFFFF",
+      borderWidth: 1,
+      borderColor: t.isDark ? "#FFFFFF" : "#E5E7EB",
+    },
+    searchInput: {
+      flex: 1,
+      fontFamily: "PlusJakartaSans-Regular",
+      fontSize: 14,
+      color: "#1C2435",
+      paddingVertical: 0,
+    },
 
-  sectionHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: 20,
-    marginTop: 24,
-    marginBottom: 14,
-  },
-  sectionTitle: { fontFamily: "PlusJakartaSans-Bold", fontSize: 18, color: t.text },
-  sectionSubtitle: {
-    marginTop: 2,
-    fontFamily: "PlusJakartaSans-Regular",
-    fontSize: 12,
-    color: t.muted,
-  },
-  seeAllText: { fontFamily: "PlusJakartaSans-Bold", fontSize: 13, color: t.accentText },
+    locRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 10,
+      marginTop: 12,
+    },
+    locSelect: {
+      flex: 1,
+      height: 50,
+      borderRadius: 16,
+      paddingLeft: 8,
+      paddingRight: 14,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 10,
+      borderWidth: 1,
+      borderColor: t.isDark ? "rgba(255,255,255,0.18)" : "#E5E7EB",
+      backgroundColor: t.isDark ? "rgba(255,255,255,0.10)" : "#FFFFFF",
+    },
+    pinCircle: {
+      width: 34,
+      height: 34,
+      borderRadius: 17,
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: t.isDark ? "rgba(255,133,0,0.2)" : "#FFF1E0",
+    },
+    locText: {
+      flex: 1,
+      fontFamily: "PlusJakartaSans-Medium",
+      fontSize: 13.5,
+      color: t.isDark ? "#FFFFFF" : "#001D40",
+    },
+    heartBtn: {
+      width: 50,
+      height: 50,
+      borderRadius: 16,
+      alignItems: "center",
+      justifyContent: "center",
+      borderWidth: 1,
+      borderColor: t.isDark ? "rgba(255,255,255,0.18)" : "#E5E7EB",
+      backgroundColor: t.isDark ? "rgba(255,255,255,0.10)" : "#FFFFFF",
+    },
 
-  featuredRow: { paddingHorizontal: 20, gap: 14 },
-  featuredCard: {
-    width: 270,
-    borderRadius: 24,
-    overflow: "hidden",
-    backgroundColor: t.card,
-    borderWidth: 1,
-    borderColor: t.cardBorder,
-  },
-  featuredImageWrapper: { height: 170 },
-  featuredImage: { width: "100%", height: "100%" },
-  verifiedBadge: {
-    position: "absolute",
-    top: 12,
-    left: 12,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 12,
-    backgroundColor: "rgba(10,16,30,0.7)",
-  },
-  verifiedBadgeText: { fontFamily: "PlusJakartaSans-SemiBold", fontSize: 11, color: "#FFFFFF" },
-  heartButton: {
-    position: "absolute",
-    top: 10,
-    right: 10,
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "rgba(10,16,30,0.6)",
-  },
-  priceBadge: {
-    position: "absolute",
-    left: 12,
-    bottom: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 12,
-    backgroundColor: ORANGE,
-  },
-  priceBadgeText: { fontFamily: "PlusJakartaSans-Bold", fontSize: 12, color: "#FFFFFF" },
-  featuredContent: { padding: 14 },
-  featuredTitleRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 8,
-  },
-  featuredTitle: {
-    flex: 1,
-    fontFamily: "PlusJakartaSans-Bold",
-    fontSize: 16,
-    color: t.text,
-  },
-  ratingRow: { flexDirection: "row", alignItems: "center", gap: 4 },
-  ratingText: { fontFamily: "PlusJakartaSans-SemiBold", fontSize: 12, color: t.text },
-  locationRow: { flexDirection: "row", alignItems: "center", gap: 5, marginTop: 6 },
-  locationText: {
-    flex: 1,
-    fontFamily: "PlusJakartaSans-Regular",
-    fontSize: 12,
-    color: t.muted,
-  },
-  specsRow: { flexDirection: "row", alignItems: "center", gap: 16, marginTop: 10 },
-  specItem: { flexDirection: "row", alignItems: "center", gap: 5 },
-  specText: { fontFamily: "PlusJakartaSans-Regular", fontSize: 12, color: t.muted },
+    bannerWrap: { marginTop: 0 },
 
-  rowList: { paddingHorizontal: 20, gap: 12 },
-  rowCard: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-    padding: 12,
-    borderRadius: 22,
-    backgroundColor: t.card,
-    borderWidth: 1,
-    borderColor: t.cardBorder,
-  },
-  rowImage: { width: 92, height: 92, borderRadius: 16 },
-  rowContent: { flex: 1 },
-  typeRow: { flexDirection: "row", alignItems: "center", gap: 5 },
-  typeText: {
-    fontFamily: "PlusJakartaSans-SemiBold",
-    fontSize: 11,
-    letterSpacing: 0.4,
-    color: t.accentText,
-  },
-  rowTitle: {
-    marginTop: 4,
-    fontFamily: "PlusJakartaSans-Bold",
-    fontSize: 15,
-    color: t.text,
-  },
-  rowFooter: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    marginTop: 8,
-  },
-  rowPrice: { fontFamily: "PlusJakartaSans-Bold", fontSize: 13, color: t.text },
-  rowSpecs: { fontFamily: "PlusJakartaSans-Regular", fontSize: 12, color: t.muted },
-  rowHeart: { alignSelf: "flex-start", padding: 4 },
+    sectionHead: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      marginTop: 26,
+      marginBottom: 14,
+    },
+    sectionTitle: {
+      fontFamily: "PlusJakartaSans-Bold",
+      fontSize: 19,
+      color: t.text,
+    },
+    sectionLink: {
+      fontFamily: "PlusJakartaSans-SemiBold",
+      fontSize: 13,
+      color: t.accentText,
+    },
 
-  empty: { alignItems: "center", paddingTop: 60, paddingHorizontal: 30 },
-  emptyIcon: {
-    width: 68,
-    height: 68,
-    borderRadius: 34,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "rgba(255,133,0,0.14)",
-  },
-  emptyTitle: {
-    marginTop: 18,
-    fontFamily: "PlusJakartaSans-Bold",
-    fontSize: 17,
-    color: t.text,
-  },
-  emptySub: {
-    marginTop: 6,
-    textAlign: "center",
-    fontFamily: "PlusJakartaSans-Regular",
-    fontSize: 13,
-    color: t.muted,
-  },
-  clearButton: {
-    marginTop: 20,
-    paddingHorizontal: 22,
-    paddingVertical: 11,
-    borderRadius: 18,
-    backgroundColor: ORANGE,
-  },
-  clearButtonText: { fontFamily: "PlusJakartaSans-Bold", fontSize: 13, color: "#FFFFFF" },
+    tiles: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      justifyContent: "space-between",
+      rowGap: 10,
+    },
+    tile: {
+      width: "31.8%",
+      borderRadius: 18,
+      borderWidth: 1,
+      borderColor: t.cardBorder,
+      backgroundColor: t.card,
+      overflow: "hidden",
+      shadowColor: "#0B1B33",
+      shadowOpacity: t.isDark ? 0 : 0.03,
+      shadowRadius: 4,
+      shadowOffset: { width: 0, height: 1 },
+      elevation: t.isDark ? 0 : 1,
+    },
+    tileOn: { borderColor: ORANGE, backgroundColor: t.orangeSoft },
+    tileWide: { width: "48.5%" },
+    tileIcon: {
+      ...StyleSheet.absoluteFillObject,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    tileImg: { height: 84, backgroundColor: t.w(0.06) },
+    tileText: {
+      textAlign: "center",
+      paddingVertical: 9,
+      fontFamily: "PlusJakartaSans-Medium",
+      fontSize: 12,
+      color: t.text,
+      borderTopWidth: 1,
+      borderTopColor: t.cardBorder,
+    },
+    tileTextOn: { color: t.accentText, fontFamily: "PlusJakartaSans-Bold" },
 
-  overlay: { flex: 1, justifyContent: "flex-end", backgroundColor: t.scrim },
-  sheet: {
-    backgroundColor: t.sheet,
-    borderTopLeftRadius: 28,
-    borderTopRightRadius: 28,
-    paddingHorizontal: 20,
-    paddingTop: 10,
-    paddingBottom: 34,
-  },
-  sheetHandle: {
-    alignSelf: "center",
-    width: 44,
-    height: 5,
-    borderRadius: 3,
-    backgroundColor: t.w(0.22),
-    marginBottom: 14,
-  },
-  sheetHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    marginBottom: 14,
-  },
-  sheetTitle: { fontFamily: "PlusJakartaSans-Bold", fontSize: 18, color: t.text },
-  sheetLabel: {
-    marginBottom: 4,
-    fontFamily: "PlusJakartaSans-Bold",
-    fontSize: 12,
-    letterSpacing: 1.5,
-    color: t.w(0.5),
-  },
-  sheetOption: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingVertical: 15,
-    borderBottomWidth: 1,
-    borderBottomColor: t.w(0.07),
-  },
-  sheetOptionText: { fontFamily: "PlusJakartaSans-Medium", fontSize: 15, color: t.text },
-  sheetOptionSelected: { fontFamily: "PlusJakartaSans-Bold", color: t.accentText },
-  switchRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-    paddingVertical: 16,
-  },
-  switchSub: {
-    marginTop: 3,
-    fontFamily: "PlusJakartaSans-Regular",
-    fontSize: 12,
-    color: t.muted,
-  },
-  doneButton: {
-    height: 54,
-    marginTop: 6,
-    borderRadius: 27,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: ORANGE,
-  },
-  doneButtonText: { fontFamily: "PlusJakartaSans-Bold", fontSize: 15, color: "#FFFFFF" },
-  rowImagePlaceholder: {
-    width: 92,
-    height: 92,
-    borderRadius: 16,
-    backgroundColor: t.w(0.06),
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  centerBox: { alignItems: "center", paddingVertical: 60, paddingHorizontal: 30, gap: 10 },
-  loadMoreButton: {
-    alignSelf: "center",
-    marginTop: 16,
-    paddingHorizontal: 22,
-    paddingVertical: 11,
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: t.w(0.2),
-  },
-  loadMoreText: { fontFamily: "PlusJakartaSans-Bold", fontSize: 13, color: t.text },
-});
+    ownerRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 12,
+      marginTop: 26,
+      paddingTop: 22,
+      borderTopWidth: 1,
+      borderTopColor: t.w(0.08),
+    },
+    ownerTitle: {
+      fontFamily: "PlusJakartaSans-Bold",
+      fontSize: 15,
+      color: t.text,
+    },
+    ownerLinks: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 16,
+      marginTop: 4,
+    },
+    ownerLink: { flexDirection: "row", alignItems: "center", gap: 4 },
+    badge: {
+      minWidth: 18,
+      height: 18,
+      borderRadius: 9,
+      paddingHorizontal: 5,
+      backgroundColor: ORANGE,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    badgeText: {
+      fontFamily: "PlusJakartaSans-Bold",
+      fontSize: 10,
+      color: "#FFFFFF",
+    },
+    myReqBtn: {
+      marginTop: 28,
+      height: 54,
+      borderRadius: 18,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 10,
+      borderWidth: 1,
+      borderColor: t.cardBorder,
+      backgroundColor: t.card,
+    },
+    myReqText: {
+      fontFamily: "PlusJakartaSans-Bold",
+      fontSize: 14,
+      color: t.text,
+    },
+    ownerLinkText: {
+      fontFamily: "PlusJakartaSans-SemiBold",
+      fontSize: 12,
+      color: t.accentText,
+    },
+    listBtn: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 6,
+      height: 46,
+      paddingHorizontal: 18,
+      borderRadius: 16,
+      backgroundColor: t.btn,
+    },
+    listBtnText: {
+      fontFamily: "PlusJakartaSans-Bold",
+      fontSize: 13,
+      color: t.onBtn,
+    },
+
+    grid: { flexDirection: "row", flexWrap: "wrap", gap: GAP },
+
+    center: {
+      alignItems: "center",
+      paddingVertical: 50,
+      paddingHorizontal: 24,
+    },
+    emptyIcon: {
+      width: 60,
+      height: 60,
+      borderRadius: 30,
+      backgroundColor: t.orangeSoft,
+      alignItems: "center",
+      justifyContent: "center",
+      marginBottom: 12,
+    },
+    emptyTitle: {
+      fontFamily: "PlusJakartaSans-Bold",
+      fontSize: 16,
+      color: t.text,
+    },
+    emptySub: {
+      marginTop: 6,
+      textAlign: "center",
+      fontFamily: "PlusJakartaSans-Regular",
+      fontSize: 13,
+      lineHeight: 19,
+      color: t.muted,
+    },
+    retry: {
+      marginTop: 16,
+      paddingHorizontal: 22,
+      paddingVertical: 11,
+      borderRadius: 14,
+      backgroundColor: ORANGE,
+    },
+    retryText: {
+      fontFamily: "PlusJakartaSans-Bold",
+      fontSize: 13,
+      color: "#FFFFFF",
+    },
+    more: {
+      marginTop: 18,
+      height: 48,
+      borderRadius: 16,
+      alignItems: "center",
+      justifyContent: "center",
+      borderWidth: 1,
+      borderColor: t.cardBorder,
+      backgroundColor: t.card,
+    },
+    moreText: {
+      fontFamily: "PlusJakartaSans-Bold",
+      fontSize: 14,
+      color: t.text,
+    },
+
+    backdrop: { flex: 1, backgroundColor: t.scrim },
+    sheet: {
+      backgroundColor: t.sheet,
+      borderTopLeftRadius: 28,
+      borderTopRightRadius: 28,
+      paddingHorizontal: 20,
+      paddingTop: 10,
+    },
+    handle: {
+      alignSelf: "center",
+      width: 42,
+      height: 4,
+      borderRadius: 2,
+      backgroundColor: t.w(0.25),
+      marginBottom: 14,
+    },
+    sheetTitle: {
+      fontFamily: "PlusJakartaSans-Bold",
+      fontSize: 17,
+      color: t.text,
+      marginBottom: 8,
+    },
+    option: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      paddingVertical: 15,
+      paddingHorizontal: 12,
+      borderRadius: 14,
+    },
+    optionOn: { backgroundColor: t.orangeSoft },
+    optionText: {
+      fontFamily: "PlusJakartaSans-Medium",
+      fontSize: 15,
+      color: t.text,
+    },
+    optionTextOn: { fontFamily: "PlusJakartaSans-Bold", color: t.accentText },
+  });

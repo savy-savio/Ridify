@@ -1,14 +1,15 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { useMemo } from "react";
+import { useCallback, useMemo } from "react";
 import type {
   Listing,
   ListingStatus,
 } from "../../../app/context/listingscontext";
 import { useAuthStore } from "../../../store/auth-store";
-import { isApiError } from "../client";
 import { useUserStore } from "../../../store/user-store";
 import { queryClient } from "../../query-client";
-import { jobApi } from "../job";
+import { userIdFromToken } from "../../token-user-id";
+import { isApiError } from "../client";
+import { jobApi, type JobDetailResponse } from "../job";
 import type {
   ApplyJobRequest,
   JobApplicantsResponse,
@@ -17,7 +18,6 @@ import type {
   MyApplicationsResponse,
   MyJobsResponse,
   PostJobRequest,
-  PostJobResponse,
   SingleApplicationResponse,
 } from "../types";
 
@@ -25,12 +25,34 @@ export const myJobsKey = ["jobs", "mine"] as const;
 export const myApplicationsKey = ["jobs", "applications"] as const;
 
 /** The jobs the signed-in user posted (GET /api/v1/hr/allJobs) */
+/** Who posted a job: posterId is the id text, or { _id, fullName } */
+const posterIdOf = (job: JobPost): string => {
+  const p = job.posterId as unknown;
+  if (typeof p === "string") return p;
+  return (p as { _id?: string } | null)?._id ?? "";
+};
+
 export const useMyJobs = () => {
-  const hasToken = useAuthStore((s) => !!s.token);
+  const token = useAuthStore((s) => s.token);
+  const profileId = useUserStore((s) => s.profile?.id);
+  const myId = profileId || userIdFromToken(token);
+
+  // the server's allJobs call sends every employer's jobs: keep only the ones I posted
+  const onlyMine = useCallback(
+    (res: MyJobsResponse): MyJobsResponse => {
+      const mine = (res.data ?? []).filter(
+        (job) => !!myId && posterIdOf(job) === myId,
+      );
+      return { ...res, data: mine, count: mine.length };
+    },
+    [myId],
+  );
+
   return useQuery({
     queryKey: myJobsKey,
     queryFn: jobApi.getMyJobs,
-    enabled: hasToken,
+    enabled: !!token,
+    select: onlyMine,
   });
 };
 
@@ -46,7 +68,8 @@ export const useAllJobs = () => {
         return await jobApi.getAllJobs();
       } catch (e) {
         // no jobs yet is not an error
-        if (isApiError(e) && e.status === 404) return { message: "", count: 0, data: [] };
+        if (isApiError(e) && e.status === 404)
+          return { message: "", count: 0, data: [] };
         throw e;
       }
     },
@@ -54,10 +77,10 @@ export const useAllJobs = () => {
   });
 };
 
-/** One job (GET /api/v1/job/oneJob/{jobId}) */
+/** One job (GET /api/v1/hr/getByJobId/{jobId}) */
 export const useOneJob = (jobId?: string) => {
   const hasToken = useAuthStore((s) => !!s.token);
-  return useQuery<PostJobResponse>({
+  return useQuery<JobDetailResponse>({
     queryKey: ["jobs", "one", jobId] as const,
     queryFn: () => jobApi.getOneJob(jobId as string),
     enabled: hasToken && !!jobId,
@@ -92,7 +115,11 @@ export const useChangeJobStatus = () =>
               ...old,
               data: old.data.map((job) =>
                 job._id === res.data._id
-                  ? { ...job, status: res.data.status, updatedAt: res.data.updatedAt }
+                  ? {
+                      ...job,
+                      status: res.data.status,
+                      updatedAt: res.data.updatedAt,
+                    }
                   : job,
               ),
             }
@@ -183,11 +210,11 @@ export const jobToListing = (job: JobPost, posterName: string): Listing => ({
   category: "Job",
   listingType: "vacancy",
   engagement: "Vacancy",
+  // aboutJob and description are often the same text, and the list may omit fields
   description: [
-    job.aboutJob,
-    job.description,
-    `Qualification: ${job.qualification}`,
-    `Experience: ${job.experience}`,
+    ...new Set([job.aboutJob, job.description]),
+    job.qualification && `Qualification: ${job.qualification}`,
+    job.experience && `Experience: ${job.experience}`,
   ]
     .filter(Boolean)
     .join("\n\n"),
@@ -196,7 +223,7 @@ export const jobToListing = (job: JobPost, posterName: string): Listing => ({
   rate: "",
   rateUnit: "",
   included: [],
-   photos: job.image ? [job.image] : [],
+  photos: job.image ? [job.image] : [],
   clientName: "",
   poster: { name: posterName, role: "Agent", verified: false },
   status: toListingStatus(job.status),

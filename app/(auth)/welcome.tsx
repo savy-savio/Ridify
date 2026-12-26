@@ -149,7 +149,9 @@ const Welcome = () => {
           disabled={google.loading}
         >
           <GoogleIcon size={20} />
-          <Text style={styles.glassText}>CONTINUE WITH GOOGLE</Text>
+          <Text style={styles.glassText}>
+            {google.loading ? "CONNECTING…" : "CONTINUE WITH GOOGLE"}
+          </Text>
         </Pressable>
 
         <Pressable

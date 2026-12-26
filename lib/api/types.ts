@@ -68,6 +68,7 @@ export interface LoginResponse extends MessageResponse {
     searchingFor?: string | null;
     roleForHome?: string | null;
     roleForJob?: string | null;
+    roleForRental?: string | null;
   };
 }
 
@@ -90,6 +91,7 @@ export interface ChangePasswordRequest {
 export interface RoleSelectRequest {
   roleForHome?: string; // e.g. "landlord"
   roleForJob?: string; // e.g. "artisan"
+  roleForRental?: string; // "rentalUser" | "owner"
   categoryForArtisan?: string; // e.g. "plumber"
 }
 
@@ -102,6 +104,7 @@ export interface RoleSelectResponse extends MessageResponse {
     role?: string | null;
     roleForHome?: string | null;
     roleForJob?: string | null;
+    roleForRental?: string | null;
     categoryForArtisan?: string | null;
   };
 }
@@ -134,6 +137,7 @@ export interface GetUserResponse extends MessageResponse {
     searchingFor?: string | null;
     roleForHome?: string | null;
     roleForJob?: string | null;
+    roleForRental?: string | null;
     categoryForJob?: string | null;
     role?: string | null;
   };
@@ -219,7 +223,9 @@ export interface LandlordPropertySummary {
   streetAddress: string;
   availability?: string; // getProperties / getArchivedProperties
   status?: string;
-  gallery: string[];
+  archive?: boolean;
+  isDeleted?: boolean;
+  gallery: unknown; // a list, or a list inside a list
   createdAt: string;
 }
 
@@ -278,6 +284,9 @@ export interface PropertyResponse extends MessageResponse {
 
 export interface MyPropertiesResponse extends MessageResponse {
   count: number;
+  total?: number;
+  page?: number;
+  totalPages?: number;
   data: LandlordPropertySummary[];
 }
 
@@ -341,18 +350,73 @@ export interface SubmitArtisanKycInput {
   selfie: { uri: string; name?: string };
 }
 
+// ---------- rental owner KYC ----------
+
+export interface RentalKyc {
+  _id?: string;
+  rentalOwnerId?: string;
+  fullLegalName: string;
+  phoneNumber: string;
+  email: string;
+  cityOrLocation: string;
+  yearsInBusiness: number;
+  availability: string;
+  aboutYourWork: string;
+  identification: string; // image URL
+  identificationPublicId?: string;
+  selfie: string; // image URL
+  selfiePublicId?: string;
+  kycVerified: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface RentalKycResponse extends MessageResponse {
+  data: RentalKyc;
+}
+
+export interface SubmitRentalKycInput {
+  fullLegalName: string;
+  phoneNumber: string;
+  email: string;
+  cityOrLocation: string;
+  yearsLabel: string; // label picked in the app, e.g. "4-7 years"
+  availabilityLabel: string; // label picked in the app, e.g. "Available now"
+  aboutYourWork: string;
+  identification: { uri: string; name?: string };
+  selfie: { uri: string; name?: string };
+}
+
 // ---------- employer KYC ----------
 
 export interface EmployerKyc {
   employerId: string;
   fullLegalName: string;
   jobTitle: string;
-  workEmail: string;
+  roleInCompany?: string;
+  companyEmail?: string;
+  phoneNumber?: string;
+  workEmail?: string; // older submissions
   companyName: string;
+  companyType?: string;
+  industry?: string;
+  yearFounded?: number;
+  aboutTheCompany?: string;
   registrationNumber: string;
-  registeredAddress: string;
+  taxId?: string;
+  officeAddress?: string;
+  registeredAddress?: string; // older submissions
+  city?: string;
+  state?: string;
+  country?: string;
   companyWebsite?: string;
-  organizationSize: string; // e.g. "11-50"
+  linkedIn?: string;
+  instagram?: string;
+  xTwitter?: string;
+  whatDoYouHireFor?: string;
+  organizationSize: string | number;
+  companyLogo?: string; // image URL
+  proofOfAddress?: string; // image URL
   identification: string; // image URL
   identificationPublicId: string;
   businessDocument: string; // image URL
@@ -367,17 +431,38 @@ export interface EmployerKycResponse extends MessageResponse {
 }
 
 export interface SubmitEmployerKycInput {
+  // person
   fullLegalName: string;
   jobTitle: string;
-  workEmail: string;
+  roleInCompany: string; // owner | director | hr_manager | recruiter
+  companyEmail: string;
+  phoneNumber: string;
+  // company
   companyName: string;
+  companyType: string;
+  industry: string;
+  yearFounded?: string; // optional, 1800 up to this year
+  aboutTheCompany: string;
   registrationNumber: string;
-  registeredAddress: string;
-  companyWebsite?: string; // optional
+  taxId?: string; // optional
   organizationSizeLabel: string; // label picked in the app, e.g. "11–50 employees"
+  // location
+  officeAddress: string;
+  city: string;
+  state: string;
+  country: string;
+  // links (all optional, must be http(s))
+  companyWebsite?: string;
+  linkedIn?: string;
+  instagram?: string;
+  xTwitter?: string;
+  whatDoYouHireFor?: string; // optional
+  // files (one each)
   identification: { uri: string; name?: string };
   selfie: { uri: string; name?: string };
   businessDocument: { uri: string; name?: string };
+  companyLogo?: { uri: string; name?: string };
+  proofOfAddress?: { uri: string; name?: string };
 }
 
 // ---------- job agency KYC ----------
@@ -431,7 +516,8 @@ export type PropertyCategory = "apartment" | "studio" | "serviced" | "shop";
 /** One home on GET /api/v1/user/dashboard (has photos, an optional video and "rent") */
 export interface DashboardProperty {
   _id: string;
-  landLordId?: string;
+  /** the owner: just the id text, or { _id, fullName } */
+  landLordId?: string | { _id: string; fullName?: string };
   landLordKycId?: string;
   title: string;
   rent: string | number; // the server sends text, e.g. "2000000"
@@ -465,6 +551,8 @@ export interface DashboardProperty {
 export interface DashboardArtisan {
   _id: string;
   artisanId?: string;
+  /** the artisan's name (the rental dashboard sends artisanId as { _id, fullName }) */
+  artisanName?: string;
   service: string;
   category?: string;
   engagement?: string;
@@ -481,8 +569,17 @@ export interface DashboardArtisan {
   createdAt?: string;
 }
 
+/** A service row as the server sends it: artisanId may be { _id, fullName } */
+export type RawDashboardArtisan = Omit<DashboardArtisan, "artisanId"> & {
+  artisanId?: unknown;
+};
+
 /** The `data` of the dashboard in its newest shape */
 export interface DashboardData {
+  /** rental items (owner is in rentalOwnerId) */
+  rentals?: { rentalOwnerId?: unknown }[];
+  /** artisan services (artisan is in artisanId) */
+  services?: RawDashboardArtisan[];
   properties?: DashboardProperty[];
   jobs?: JobPost[];
   artisans?: DashboardArtisan[];
@@ -505,6 +602,8 @@ export interface UserDashboardResponse extends MessageResponse {
   jobs: JobPost[];
   /** Added by the app: the homes, wherever the server put them */
   homes: DashboardProperty[];
+  /** Added by the app: user id -> full name, for landlords, rental owners, artisans and job posters */
+  names?: Record<string, string>;
 }
 
 /**
@@ -716,7 +815,6 @@ export interface InspectionsResponse {
   count: number;
   data: Inspection[];
 }
-
 
 // ---------- artisan services & service requests ----------
 

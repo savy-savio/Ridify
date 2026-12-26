@@ -1,20 +1,22 @@
+import type { AppTheme } from "@/constants/app-theme";
+import { useTheme, useThemedStyles } from "@/hooks/use-app-theme";
 import { Feather } from "@expo/vector-icons";
 import { Href, router } from "expo-router";
-import React from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
+import { KycFooter, KycScreen, ORANGE } from "../../components/artisan/kyc-ui";
 import {
-  KycFooter,
-  KycScreen,
-  ORANGE,
-} from "../../components/artisan/kyc-ui";
-import { useVerification } from "../../components/employer/verification-context";
+  COMPANY_TYPES,
+  INDUSTRIES,
+  ROLES_IN_COMPANY,
+  useVerification,
+  valueOfLabel,
+} from "../../components/employer/verification-context";
 import { useAppDialog } from "../../components/ui/app-dialog";
 import { getErrorMessage } from "../../lib/api/client";
+import type { KycExtras } from "../../lib/api/kyc-extras";
 import { useSubmitAgencyKyc } from "../../lib/api/queries/agency";
 import { useSubmitEmployerKyc } from "../../lib/api/queries/employer";
 import { useRole } from "../context/rolecontext";
-import { useTheme, useThemedStyles } from "@/hooks/use-app-theme";
-import type { AppTheme } from "@/constants/app-theme";
 
 /** A tappable row: tapping it takes the user back to fix that detail */
 const Row = ({
@@ -80,6 +82,7 @@ export default function Review() {
     selfieUri,
     confirmed,
     setConfirmed,
+    extra,
   } = v;
 
   const isAgency = accountType === "agency";
@@ -88,16 +91,47 @@ export default function Review() {
 
   const submit = async () => {
     if (!confirmed || submitting) return;
-    if (!idImage || !businessDoc || !selfieUri) {
+    // the company logo is optional for employers (job agencies still need one)
+    if (
+      !idImage ||
+      !businessDoc ||
+      !selfieUri ||
+      (isAgency && !extra.companyLogo)
+    ) {
       showDialog({
         variant: "warning",
         title: "Missing documents",
-        message:
-          "Please add your ID, your business registration document and a selfie first.",
+        message: isAgency
+          ? "Please add your ID, your business registration document, your company logo and a selfie first."
+          : "Please add your ID, your business registration document and a selfie first.",
         primaryLabel: "OK",
       });
       return;
     }
+    // The new company details (sent once the backend accepts them)
+    const extras: KycExtras = {
+      roleInCompany: valueOfLabel(ROLES_IN_COMPANY, extra.roleInCompany),
+      companyType: valueOfLabel(COMPANY_TYPES, extra.companyType),
+      companyTypeOther: extra.companyTypeOther,
+      industry: valueOfLabel(INDUSTRIES, extra.industry),
+      industryOther: extra.industryOther,
+      yearFounded: extra.yearFounded,
+      companyDescription: extra.about,
+      country: extra.country,
+      state: extra.stateName,
+      city: extra.city,
+      officeAddress: extra.officeAddress,
+      companyPhone: extra.companyPhone,
+      companyEmail: extra.companyEmail,
+      linkedinUrl: extra.linkedinUrl,
+      instagramUrl: extra.instagramUrl,
+      xUrl: extra.xUrl,
+      taxId: extra.taxId,
+      hiringCategories: extra.hiringCategories,
+      acceptedTerms: confirmed,
+      companyLogo: extra.companyLogo as NonNullable<typeof extra.companyLogo>, // checked above for agencies
+      proofOfAddress: extra.proofOfAddress ?? undefined,
+    };
     try {
       if (isAgency) {
         // POST /api/v1/agency/jobAgencyKyc
@@ -114,21 +148,39 @@ export default function Review() {
           identification: idImage,
           selfie: { uri: selfieUri },
           businessDocument: businessDoc,
+          extras,
         });
       } else {
         // POST /api/v1/hr/employerKyc
         await submitEmployer.mutateAsync({
           fullLegalName: fullName,
           jobTitle,
-          workEmail,
+          roleInCompany: extras.roleInCompany,
+          companyEmail: extra.companyEmail,
+          // the account phone number from step 1 (falls back to the company phone)
+          phoneNumber: phone || extra.companyPhone,
           companyName,
+          companyType: extras.companyType,
+          industry: extras.industry, // "other" is a value the server accepts
+          yearFounded: extra.yearFounded,
+          aboutTheCompany: extra.about,
           registrationNumber,
-          registeredAddress,
-          companyWebsite: website,
+          taxId: extra.taxId,
           organizationSizeLabel: orgSize,
+          officeAddress: extra.officeAddress,
+          city: extra.city,
+          state: extra.stateName,
+          country: extra.country,
+          companyWebsite: website,
+          linkedIn: extra.linkedinUrl,
+          instagram: extra.instagramUrl,
+          xTwitter: extra.xUrl,
+          whatDoYouHireFor: extra.hiringCategories.join(", "),
           identification: idImage,
           selfie: { uri: selfieUri },
           businessDocument: businessDoc,
+          companyLogo: extra.companyLogo ?? undefined,
+          proofOfAddress: extra.proofOfAddress ?? undefined,
         });
       }
       setRole("employer");
@@ -205,6 +257,59 @@ export default function Review() {
         />
       </View>
 
+      {/* Company profile (the new details) */}
+      <View style={styles.card}>
+        <View style={styles.cardHead}>
+          <Feather name="briefcase" size={20} color={ORANGE} />
+          <Text style={styles.cardTitle}>Company profile</Text>
+          <Pressable
+            onPress={() => edit("/employer/organization")}
+            hitSlop={10}
+          >
+            <Text style={styles.edit}>Edit</Text>
+          </Pressable>
+        </View>
+        <Row
+          label="Your role"
+          value={extra.roleInCompany}
+          onPress={() => edit("/employer/personal-information")}
+        />
+        <Row
+          label="Company type"
+          value={
+            extra.companyType === "Other"
+              ? extra.companyTypeOther
+              : extra.companyType
+          }
+          onPress={() => edit("/employer/organization")}
+        />
+        <Row
+          label="Industry"
+          value={
+            extra.industry === "Other" ? extra.industryOther : extra.industry
+          }
+          onPress={() => edit("/employer/organization")}
+        />
+        <Row
+          label="Location"
+          value={[extra.city, extra.stateName, extra.country]
+            .filter(Boolean)
+            .join(", ")}
+          onPress={() => edit("/employer/organization")}
+        />
+        <Row
+          label="Company phone"
+          value={extra.companyPhone}
+          onPress={() => edit("/employer/organization")}
+        />
+        <Row
+          label="Company email"
+          value={extra.companyEmail}
+          onPress={() => edit("/employer/organization")}
+          last
+        />
+      </View>
+
       {/* Verification checks */}
       <View style={styles.card}>
         <View style={styles.cardHead}>
@@ -217,6 +322,7 @@ export default function Review() {
         <View style={{ padding: 18, gap: 14 }}>
           <CheckLine text="Government ID uploaded" />
           <CheckLine text="Business registration uploaded" />
+          <CheckLine text="Company logo uploaded" />
           <CheckLine text="Live selfie completed" />
           <CheckLine text="Contact channels verified" />
         </View>

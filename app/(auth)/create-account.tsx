@@ -138,7 +138,7 @@ const CreateAccount = () => {
       <OrDivider />
 
       <GlassButton
-        label="Continue with Google"
+        label={google.loading ? "Connecting…" : "Continue with Google"}
         icon={<GoogleIcon />}
         onPress={google.signIn}
       />

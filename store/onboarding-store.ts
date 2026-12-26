@@ -114,6 +114,8 @@ export const useOnboardingStore = create<OnboardingState>()(
                   searchingFor: res.data?.searchingFor ?? profile.searchingFor,
                   roleForHome: res.data?.roleForHome ?? profile.roleForHome,
                   roleForJob: res.data?.roleForJob ?? profile.roleForJob,
+                  roleForRental:
+                    res.data?.roleForRental ?? profile.roleForRental,
                 },
               });
             }

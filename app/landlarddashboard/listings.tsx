@@ -277,7 +277,7 @@ const ManageListings = () => {
     id: p._id,
     title: p.title,
     location: [p.streetAddress, p.city].filter(Boolean).join(", "),
-    price: p.rent,
+    price: Number(p.rent) || 0, // the server sends the rent as text
     // getByStatus sends "status"; the other lists send "availability"
     status: availabilityToStatus(p.status ?? p.availability),
     image: firstImage(p.gallery) ?? "",

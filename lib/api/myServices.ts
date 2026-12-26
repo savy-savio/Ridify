@@ -1,5 +1,9 @@
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { useAuthStore } from "../../store/auth-store";
+import { queryClient } from "../query-client";
+import { isApiError } from "./client";
 import { api } from "./http";
+import { useArtisanKyc } from "./queries/artisan";
 
 /** A picture or video picked from the phone */
 export interface PickedFile {
@@ -45,7 +49,10 @@ export const AVAILABILITY_OPTIONS: ServiceOption[] = [
 /** Value from the server -> text to show (e.g. "perJob" -> "Per job") */
 export const rateTypeLabel = (value?: string | null) => {
   const raw = (value ?? "").trim();
-  return RATE_TYPE_OPTIONS.find((o) => o.value.toLowerCase() === raw.toLowerCase())?.label ?? raw;
+  return (
+    RATE_TYPE_OPTIONS.find((o) => o.value.toLowerCase() === raw.toLowerCase())
+      ?.label ?? raw
+  );
 };
 
 export interface UploadMyServiceInput {
@@ -97,11 +104,19 @@ const MIME: Record<string, string> = {
 };
 
 /** Turns a picked file into the object FormData needs on a phone */
-const toFile = (file: PickedFile, fallbackName: string, fallbackType: string) => {
+const toFile = (
+  file: PickedFile,
+  fallbackName: string,
+  fallbackType: string,
+) => {
   const name = file.name || file.uri.split("/").pop() || fallbackName;
   const ext = name.split(".").pop()?.toLowerCase() ?? "";
   // the phone's own type wins, then the file ending, then the fallback
-  return { uri: file.uri, name, type: file.mimeType || MIME[ext] || fallbackType } as any;
+  return {
+    uri: file.uri,
+    name,
+    type: file.mimeType || MIME[ext] || fallbackType,
+  } as any;
 };
 
 /**
@@ -140,4 +155,46 @@ export const uploadMyService = (input: UploadMyServiceInput) => {
 
 /** Use it like: await upload.mutateAsync(input) */
 export const useUploadMyService = () =>
-  useMutation({ mutationFn: (input: UploadMyServiceInput) => uploadMyService(input) });
+  useMutation({
+    mutationFn: (input: UploadMyServiceInput) => uploadMyService(input),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: myServicesKey }),
+  });
+
+export const myServicesKey = ["artisan", "myServices"] as const;
+
+/** GET /api/v1/artisan/getServices/{artisanId}: the artisan's own services, newest first */
+export const useMyServices = () => {
+  const hasToken = useAuthStore((s) => !!s.token);
+  const kyc = useArtisanKyc();
+  const artisanId = kyc.data?.artisanId; // comes from the artisan's KYC
+
+  const q = useQuery({
+    queryKey: [...myServicesKey, artisanId],
+    queryFn: async () => {
+      try {
+        const res = await api.get<{
+          data?: UploadedService | UploadedService[];
+        }>(
+          `/api/v1/artisan/getServices/${encodeURIComponent(artisanId as string)}`,
+        );
+        return [res.data ?? []]
+          .flat()
+          .sort((a, b) =>
+            String(b.createdAt).localeCompare(String(a.createdAt)),
+          );
+      } catch (e) {
+        if (isApiError(e) && e.status === 404) return []; // none yet
+        throw e;
+      }
+    },
+    enabled: hasToken && !!artisanId,
+  });
+
+  return {
+    data: q.data,
+    isLoading: kyc.isLoading || q.isLoading,
+    isError: kyc.isError || q.isError,
+    error: kyc.error ?? q.error,
+    refetch: () => (artisanId ? q.refetch() : kyc.refetch()),
+  };
+};

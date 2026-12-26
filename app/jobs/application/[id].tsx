@@ -1,9 +1,9 @@
+import type { AppTheme } from "@/constants/app-theme";
+import { useTheme, useThemedStyles } from "@/hooks/use-app-theme";
 import { Feather } from "@expo/vector-icons";
 import { router, useLocalSearchParams } from "expo-router";
 import { StatusBar } from "expo-status-bar";
-import React from "react";
 import {
-  Linking,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -16,8 +16,7 @@ import { AUTH, AuthBackground } from "../../../components/auth/auth-ui";
 import { useAppDialog } from "../../../components/ui/app-dialog";
 import { getErrorMessage } from "../../../lib/api/client";
 import { useApplication } from "../../../lib/api/queries/job";
-import { useTheme, useThemedStyles } from "@/hooks/use-app-theme";
-import type { AppTheme } from "@/constants/app-theme";
+import { openDocument } from "../../../lib/open-document";
 
 const formatDate = (iso: string) => {
   const d = new Date(iso);
@@ -53,11 +52,11 @@ export default function ApplicationDetails() {
 
   // opens a link (CV, cover letter or email) and tells the user if it fails
   const open = (url: string, what: string) =>
-    Linking.openURL(url).catch(() =>
+    openDocument(url).catch((e) =>
       showDialog({
         variant: "error",
         title: `Could not open ${what}`,
-        message: "Please try again.",
+        message: e instanceof Error ? e.message : "Please try again.",
         primaryLabel: "OK",
       }),
     );
@@ -67,7 +66,11 @@ export default function ApplicationDetails() {
 
   return (
     <View style={styles.container}>
-      <StatusBar style={t.statusBar} backgroundColor={t.bgTop} translucent={false} />
+      <StatusBar
+        style={t.statusBar}
+        backgroundColor={t.bgTop}
+        translucent={false}
+      />
       <AuthBackground />
       <SafeAreaView style={{ flex: 1 }} edges={["top", "left", "right"]}>
         {/* Header */}
@@ -137,23 +140,34 @@ export default function ApplicationDetails() {
                     <Text style={styles.value}>{application.jobTitle}</Text>
                   </View>
                 </View>
+                {!!formatDate(application.createdAt) && (
+                  <>
+                    <View style={styles.divider} />
+                    <View style={styles.row}>
+                      <Feather name="calendar" size={16} color={AUTH.orange} />
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.label}>DATE APPLIED</Text>
+                        <Text style={styles.value}>
+                          {formatDate(application.createdAt)}
+                        </Text>
+                      </View>
+                    </View>
+                  </>
+                )}
                 <View style={styles.divider} />
                 <View style={styles.row}>
-                  <Feather name="calendar" size={16} color={AUTH.orange} />
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.label}>DATE APPLIED</Text>
-                    <Text style={styles.value}>
-                      {formatDate(application.createdAt)}
-                    </Text>
-                  </View>
-                </View>
-                <View style={styles.divider} />
-                <View style={styles.row}>
-                  <Feather name="message-square" size={16} color={AUTH.orange} />
+                  <Feather
+                    name="message-square"
+                    size={16}
+                    color={AUTH.orange}
+                  />
                   <View style={{ flex: 1 }}>
                     <Text style={styles.label}>NOTE TO THE EMPLOYER</Text>
                     <Text
-                      style={[styles.value, !application.description && styles.muted]}
+                      style={[
+                        styles.value,
+                        !application.description && styles.muted,
+                      ]}
                     >
                       {application.description || "No note added."}
                     </Text>
@@ -179,7 +193,9 @@ export default function ApplicationDetails() {
                 </Pressable>
                 <Pressable
                   style={styles.actionButton}
-                  onPress={() => open(application.coverLetter, "the cover letter")}
+                  onPress={() =>
+                    open(application.coverLetter, "the cover letter")
+                  }
                 >
                   <Feather name="file" size={16} color={t.text} />
                   <Text style={styles.actionText}>View cover letter</Text>

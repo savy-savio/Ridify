@@ -1,9 +1,11 @@
+import type { AppTheme } from "@/constants/app-theme";
+import { useTheme, useThemedStyles } from "@/hooks/use-app-theme";
 import { Feather } from "@expo/vector-icons";
 import { Image } from "expo-image";
 import * as ImagePicker from "expo-image-picker";
 import { Href, router } from "expo-router";
 import { StatusBar } from "expo-status-bar";
-import React, { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   KeyboardAvoidingView,
   Platform,
@@ -13,15 +15,22 @@ import {
   Text,
   View,
 } from "react-native";
-import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+import {
+  SafeAreaView,
+  useSafeAreaInsets,
+} from "react-native-safe-area-context";
+import {
+  FieldLabel,
+  KycFooter,
+  ORANGE,
+  TextField,
+} from "../../components/artisan/kyc-ui";
 import { AuthBackground } from "../../components/auth/auth-ui";
-import { FieldLabel, KycFooter, ORANGE, TextField } from "../../components/artisan/kyc-ui";
 import { useAppDialog } from "../../components/ui/app-dialog";
 import { getErrorMessage } from "../../lib/api/client";
 import { usePostJob } from "../../lib/api/queries/job";
 import type { ApplyJobFile } from "../../lib/api/types";
-import { useTheme, useThemedStyles } from "@/hooks/use-app-theme";
-import type { AppTheme } from "@/constants/app-theme";
+import { usePostJobGuard } from "../../lib/use-post-job-guard";
 
 const DASHBOARD = "/employerdashboard/home" as Href;
 const MY_JOBS = "/jobs/mylistings" as Href;
@@ -32,6 +41,16 @@ const PostJob = () => {
   const insets = useSafeAreaInsets();
   const { show: showDialog, dialog } = useAppDialog();
   const postJob = usePostJob(); // POST /api/v1/job/postJob
+
+  // Only a verified employer can post. Anyone else is sent back with the reason.
+  const { status: kycStatus, canPost, showBlocked } = usePostJobGuard();
+  useEffect(() => {
+    if (kycStatus === "loading" || canPost) return;
+    showBlocked();
+    if (router.canGoBack()) router.back();
+    else router.replace(DASHBOARD);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [kycStatus, canPost]);
 
   const [jobTitle, setJobTitle] = useState("");
   const [aboutJob, setAboutJob] = useState("");
@@ -113,19 +132,32 @@ const PostJob = () => {
     else router.replace(DASHBOARD);
   };
 
+  // show nothing while we check (or while a not-verified employer is being sent back)
+  if (!canPost) return <View style={styles.screen} />;
+
   return (
     <View style={styles.screen}>
-      <StatusBar style={t.statusBar} backgroundColor={t.bgTop} translucent={false} />
+      <StatusBar
+        style={t.statusBar}
+        backgroundColor={t.bgTop}
+        translucent={false}
+      />
       <AuthBackground />
 
       <SafeAreaView style={{ flex: 1 }} edges={["top", "left", "right"]}>
         <View style={styles.header}>
-          <Pressable onPress={goBack} style={styles.backCircle} accessibilityLabel="Go back">
+          <Pressable
+            onPress={goBack}
+            style={styles.backCircle}
+            accessibilityLabel="Go back"
+          >
             <Feather name="chevron-left" size={22} color={t.text} />
           </Pressable>
           <View style={{ flex: 1 }}>
             <Text style={styles.headerTitle}>Post a job</Text>
-            <Text style={styles.headerSub}>Tell candidates about the role you’re hiring for</Text>
+            <Text style={styles.headerSub}>
+              Tell candidates about the role you’re hiring for
+            </Text>
           </View>
         </View>
 
@@ -194,8 +226,16 @@ const PostJob = () => {
             <FieldLabel label="Job image (optional)" />
             {image ? (
               <View style={styles.imageWrap}>
-                <Image source={{ uri: image.uri }} style={styles.image} contentFit="contain" />
-                <Pressable style={styles.removeButton} onPress={() => setImage(null)} hitSlop={8}>
+                <Image
+                  source={{ uri: image.uri }}
+                  style={styles.image}
+                  contentFit="contain"
+                />
+                <Pressable
+                  style={styles.removeButton}
+                  onPress={() => setImage(null)}
+                  hitSlop={8}
+                >
                   <Feather name="x" size={14} color="#FFFFFF" />
                 </Pressable>
               </View>
@@ -206,7 +246,9 @@ const PostJob = () => {
               </Pressable>
             )}
 
-            {helperMessage && <Text style={styles.helper}>{helperMessage}</Text>}
+            {helperMessage && (
+              <Text style={styles.helper}>{helperMessage}</Text>
+            )}
           </ScrollView>
 
           <View style={[styles.footer, { paddingBottom: insets.bottom + 12 }]}>
@@ -247,7 +289,11 @@ const makeStyles = (t: AppTheme) =>
       borderColor: t.w(0.12),
       backgroundColor: t.w(0.05),
     },
-    headerTitle: { fontFamily: "PlusJakartaSans-Bold", fontSize: 20, color: t.text },
+    headerTitle: {
+      fontFamily: "PlusJakartaSans-Bold",
+      fontSize: 20,
+      color: t.text,
+    },
     headerSub: {
       marginTop: 2,
       fontFamily: "PlusJakartaSans-Regular",
@@ -269,7 +315,11 @@ const makeStyles = (t: AppTheme) =>
       borderColor: "rgba(255,133,0,0.5)",
       backgroundColor: "rgba(255,133,0,0.08)",
     },
-    addImageText: { fontFamily: "PlusJakartaSans-SemiBold", fontSize: 13, color: ORANGE },
+    addImageText: {
+      fontFamily: "PlusJakartaSans-SemiBold",
+      fontSize: 13,
+      color: ORANGE,
+    },
     imageWrap: { height: 180, borderRadius: 18, overflow: "hidden" },
     image: { width: "100%", height: "100%" },
     removeButton: {

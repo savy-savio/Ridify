@@ -1,4 +1,10 @@
-import React, { ReactNode, createContext, useContext, useMemo, useState } from "react";
+import {
+  ReactNode,
+  createContext,
+  useContext,
+  useMemo,
+  useState,
+} from "react";
 
 /** A photo of a document the user picked */
 export interface PickedDoc {
@@ -13,8 +19,16 @@ export const ACCOUNT_TYPES: {
   title: string;
   description: string;
 }[] = [
-  { id: "employer", title: "Employer", description: "I hire for my own company" },
-  { id: "agency", title: "Job agency", description: "I recruit on behalf of clients" },
+  {
+    id: "employer",
+    title: "Employer",
+    description: "I hire for my own company",
+  },
+  {
+    id: "agency",
+    title: "Job agency",
+    description: "I recruit on behalf of clients",
+  },
 ];
 
 export const ORG_SIZES = [
@@ -24,6 +38,135 @@ export const ORG_SIZES = [
   "201–500 employees",
   "500+ employees",
 ];
+
+/** One choice: `value` is what the backend gets, `label` is what the person sees */
+export interface Option {
+  value: string;
+  label: string;
+}
+
+export const COMPANY_TYPES: Option[] = [
+  { value: "limitedCompany", label: "Limited company (Ltd)" },
+  { value: "publicLimitedCompany", label: "Public limited company (PLC)" },
+  { value: "registeredBusinessName", label: "Registered business name" },
+  { value: "soleProprietor", label: "Sole proprietor" },
+  { value: "partnership", label: "Partnership" },
+  { value: "ngoOrNonProfit", label: "NGO / non-profit" },
+  { value: "governmentAgency", label: "Government agency" },
+  { value: "recruitmentOrJobAgency", label: "Recruitment / job agency" },
+];
+
+export const INDUSTRIES: Option[] = [
+  {
+    value: "constructionAndCivilEngineering",
+    label: "Construction and civil engineering",
+  },
+  {
+    value: "realEstateAndPropertyManagement",
+    label: "Real estate and property management",
+  },
+  { value: "homeAndRepairServices", label: "Home and repair services" },
+  {
+    value: "electricalPlumbingAndHvac",
+    label: "Electrical, plumbing and HVAC",
+  },
+  { value: "manufacturing", label: "Manufacturing" },
+  { value: "logisticsAndTransport", label: "Logistics and transport" },
+  {
+    value: "hospitalityHotelsAndRestaurants",
+    label: "Hospitality, hotels and restaurants",
+  },
+  { value: "retailAndEcommerce", label: "Retail and e-commerce" },
+  { value: "technologyAndSoftware", label: "Technology and software" },
+  { value: "telecommunications", label: "Telecommunications" },
+  {
+    value: "bankingFinanceAndInsurance",
+    label: "Banking, finance and insurance",
+  },
+  { value: "oilGasEnergy", label: "Oil, gas and energy" },
+  {
+    value: "agricultureAndFoodProcessing",
+    label: "Agriculture and food processing",
+  },
+  {
+    value: "healthcareAndPharmaceuticals",
+    label: "Healthcare and pharmaceuticals",
+  },
+  { value: "educationAndTraining", label: "Education and training" },
+  {
+    value: "mediaAdvertisingAndEntertainment",
+    label: "Media, advertising and entertainment",
+  },
+  { value: "securityServices", label: "Security services" },
+  {
+    value: "cleaningAndFacilitiesManagement",
+    label: "Cleaning and facilities management",
+  },
+  {
+    value: "legalAccountingAndConsulting",
+    label: "Legal, accounting and consulting",
+  },
+  { value: "staffAndRecruitment", label: "Staffing and recruitment" },
+  { value: "other", label: "Other" },
+];
+
+export const ROLES_IN_COMPANY: Option[] = [
+  { value: "ownerFounder", label: "Owner / founder" },
+  { value: "director", label: "Director" },
+  { value: "hrmanager", label: "HR manager" },
+  { value: "recruiter", label: "Recruiter" },
+];
+
+export const labelsOf = (options: Option[]) => options.map((o) => o.label);
+export const valueOfLabel = (options: Option[], label: string) =>
+  options.find((o) => o.label === label)?.value ?? "";
+
+/** The extra company details (everything below is saved as the person types) */
+export interface KycExtraFields {
+  roleInCompany: string; // label
+  companyType: string; // label
+  companyTypeOther: string;
+  industry: string; // label
+  industryOther: string;
+  yearFounded: string;
+  about: string; // company description, max 300 characters
+  country: string;
+  stateName: string;
+  city: string;
+  officeAddress: string;
+  companyPhone: string;
+  companyEmail: string;
+  linkedinUrl: string;
+  instagramUrl: string;
+  xUrl: string;
+  taxId: string;
+  hiringCategories: string[]; // artisan category ids
+  companyLogo: PickedDoc | null;
+  proofOfAddress: PickedDoc | null;
+}
+
+export const INITIAL_EXTRA: KycExtraFields = {
+  roleInCompany: "",
+  companyType: "",
+  companyTypeOther: "",
+  industry: "",
+  industryOther: "",
+  yearFounded: "",
+  about: "",
+  country: "Nigeria",
+  stateName: "",
+  city: "",
+  officeAddress: "",
+  companyPhone: "",
+  companyEmail: "",
+  linkedinUrl: "",
+  instagramUrl: "",
+  xUrl: "",
+  taxId: "",
+  hiringCategories: [],
+  companyLogo: null,
+  proofOfAddress: null,
+};
 
 interface VerificationState {
   // Step 1
@@ -62,11 +205,17 @@ interface VerificationState {
   confirmed: boolean;
   setConfirmed: (v: boolean) => void;
 
+  // Extra company details (company profile, location, contact, logo...)
+  extra: KycExtraFields;
+  setExtra: (patch: Partial<KycExtraFields>) => void;
+
   /** Clears everything (for "Submit another verification") */
   reset: () => void;
 }
 
-const VerificationContext = createContext<VerificationState | undefined>(undefined);
+const VerificationContext = createContext<VerificationState | undefined>(
+  undefined,
+);
 
 export const VerificationProvider = ({ children }: { children: ReactNode }) => {
   const [accountType, setAccountType] = useState<AccountType>("employer");
@@ -85,6 +234,9 @@ export const VerificationProvider = ({ children }: { children: ReactNode }) => {
   const [businessDoc, setBusinessDoc] = useState<PickedDoc | null>(null);
   const [selfieUri, setSelfieUri] = useState<string | null>(null);
   const [confirmed, setConfirmed] = useState(false);
+  const [extra, setExtraState] = useState<KycExtraFields>(INITIAL_EXTRA);
+  const setExtra = (patch: Partial<KycExtraFields>) =>
+    setExtraState((prev) => ({ ...prev, ...patch }));
 
   const reset = () => {
     setAccountType("employer");
@@ -101,6 +253,7 @@ export const VerificationProvider = ({ children }: { children: ReactNode }) => {
     setBusinessDoc(null);
     setSelfieUri(null);
     setConfirmed(false);
+    setExtraState(INITIAL_EXTRA);
   };
 
   const value = useMemo<VerificationState>(
@@ -133,9 +286,11 @@ export const VerificationProvider = ({ children }: { children: ReactNode }) => {
       setSelfieUri,
       confirmed,
       setConfirmed,
+      extra,
+      setExtra,
       reset,
     }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+
     [
       accountType,
       fullName,
@@ -151,6 +306,7 @@ export const VerificationProvider = ({ children }: { children: ReactNode }) => {
       businessDoc,
       selfieUri,
       confirmed,
+      extra,
     ],
   );
 
@@ -163,6 +319,9 @@ export const VerificationProvider = ({ children }: { children: ReactNode }) => {
 
 export const useVerification = () => {
   const ctx = useContext(VerificationContext);
-  if (!ctx) throw new Error("useVerification must be used inside <VerificationProvider>");
+  if (!ctx)
+    throw new Error(
+      "useVerification must be used inside <VerificationProvider>",
+    );
   return ctx;
 };

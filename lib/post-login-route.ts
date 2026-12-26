@@ -7,7 +7,9 @@ import { Profile, useUserStore } from "../store/user-store";
 import { agencyApi } from "./api/agency";
 import { artisanApi } from "./api/artisan";
 import { employerApi } from "./api/employer";
+import { rentalApi } from "./api/rental";
 import {
+  appRoleFromRentalValue,
   fromApiSearchingFor,
   isAdminRole,
   normalizeAppRole,
@@ -33,7 +35,11 @@ const GENERIC_ROLES = ["", "user", "customer"];
  */
 const hasRole = (profile: Profile | null) => {
   // roleFromServer ignores the default roleForHome: "user" every new account gets
-    const savedChoice = roleFromServer(profile ?? {}, fromApiSearchingFor(profile?.searchingFor)) !== null;
+  const savedChoice =
+    roleFromServer(
+      profile ?? {},
+      fromApiSearchingFor(profile?.searchingFor),
+    ) !== null;
   const accountRole = roleFromAccountRole(profile?.role);
   const namedAccountRole =
     !!accountRole && !GENERIC_ROLES.includes(clean(profile?.role));
@@ -79,6 +85,18 @@ const employerHasSubmittedKyc = async (email: string) => {
 };
 
 /**
+ * Has this rental owner already submitted their KYC? Asks the server first
+ * (GET /api/v1/rental/getKyc). If the server can't be reached, assume not.
+ */
+const rentalOwnerHasSubmittedKyc = async () => {
+  try {
+    return !!(await rentalApi.getKyc());
+  } catch {
+    return false;
+  }
+};
+
+/**
  * Decides where a signed-in user should land: first from the `role` the server
  * sent at login, then from what they picked in onboarding (saved on this phone).
  * A user with no role is sent to choose one.
@@ -96,6 +114,57 @@ export const getPostLoginDestination = async (): Promise<Destination> => {
   if (accountRole === "admin" || isAdminRole(profile?.roleForHome)) {
     return { href: "/admin", role: null };
   }
+
+  // Rentals: the server's roleForRental ("rentalUser" | "owner"), or what was
+  // just picked on this phone. Checked before the landlord role because the
+  // word "owner" would otherwise be read as a landlord.
+  // (a rental owner whose profile has no roleForRental yet is still recognised:
+  // the account role is "owner" and they are searching for rentals)
+  const serverSearching = fromApiSearchingFor(profile?.searchingFor);
+  const ownerByAccount =
+    clean(profile?.role) === "owner" && serverSearching === "rental";
+
+  // The server gives EVERY account roleForRental: "rentalUser" as a default,
+  // so on its own it proves nothing (see serverRentalChosen below). If the account
+  // is clearly on the home or work side (searchingFor, or a role like "jobSeeker"),
+  // ignore it.
+  const clearlyNotRental =
+    serverSearching === "home" ||
+    serverSearching === "work" ||
+    (!!accountRole &&
+      accountRole !== "rentalUser" &&
+      accountRole !== "landlord");
+
+  // roleForRental: "rentalUser" is only the default every new account gets, so it
+  // counts once they chose rentals. "owner" is never a default, so it always counts.
+  const serverRental = appRoleFromRentalValue(profile?.roleForRental);
+  const serverRentalChosen =
+    serverRental === "owner" ||
+    (serverRental === "rentalUser" && serverSearching === "rental")
+      ? serverRental
+      : null;
+
+  const rentalRole = clearlyNotRental
+    ? null
+    : (serverRentalChosen ??
+      (ownerByAccount ? "owner" : null) ??
+      (onboarding.searchingFor === "rental"
+        ? appRoleFromRentalValue(onboarding.role)
+        : null));
+  if (rentalRole === "owner") {
+    // KYC not submitted yet -> the KYC form, otherwise straight to the rentals dashboard
+    const submitted = await rentalOwnerHasSubmittedKyc();
+    return {
+      href: (submitted
+        ? "/rentaldashboard/home"
+        : "/rental/personal-information") as Href,
+      role: "owner",
+    };
+  }
+  if (rentalRole === "rentalUser") {
+    return { href: "/rentaldashboard/home" as Href, role: "rentalUser" };
+  }
+
   if (accountRole === "landlord") {
     return { href: "/landlarddashboard/home" as Href, role: "landlord" };
   }
@@ -106,8 +175,12 @@ export const getPostLoginDestination = async (): Promise<Destination> => {
   if (!hasRole(profile)) {
     const known: SearchingFor | null =
       fromApiSearchingFor(profile?.searchingFor) ?? onboarding.searchingFor;
-    if (known === "home") return { href: "/role/homeroleselection", role: null };
-    if (known === "work") return { href: "/role/workroleselection", role: null };
+    if (known === "home")
+      return { href: "/role/homeroleselection", role: null };
+    if (known === "work")
+      return { href: "/role/workroleselection", role: null };
+    if (known === "rental")
+      return { href: "/role/rentalroleselection", role: null };
     return { href: "/role/selection", role: null };
   }
 
@@ -138,7 +211,8 @@ export const getPostLoginDestination = async (): Promise<Destination> => {
     if (roleId === "landlord") {
       return { href: "/landlord/personalinformation", role: "landlord" }; // KYC
     }
-    if (roleId === "home") return { href: "/userdashboard/home" as Href, role: "home" };
+    if (roleId === "home")
+      return { href: "/userdashboard/home" as Href, role: "home" };
     return { href: "/role/homeroleselection", role: null }; // picked home, no role yet
   }
 
@@ -157,6 +231,7 @@ export const getPostLoginDestination = async (): Promise<Destination> => {
       ? { href: "/employerdashboard/home" as Href, role: "employer" }
       : { href: "/employer/personal-information", role: "employer" };
   }
-  if (roleId === "work") return { href: "/jobseekerdashboard/jobs" as Href, role: "work" };
+  if (roleId === "work")
+    return { href: "/jobseekerdashboard/jobs" as Href, role: "work" };
   return { href: "/role/workroleselection", role: null }; // picked work, no role yet
 };

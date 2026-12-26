@@ -3,7 +3,7 @@ import { createJSONStorage, persist } from "zustand/middleware";
 import { asyncStateStorage } from "./storage";
 
 export interface SavedChoice {
-  searchingFor: "home" | "work" | null;
+  searchingFor: "home" | "work" | "rental" | null;
   role: string | null;
 }
 

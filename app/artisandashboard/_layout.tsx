@@ -1,16 +1,16 @@
+import { useTheme } from "@/hooks/use-app-theme";
 import { Feather } from "@expo/vector-icons";
 import { Tabs } from "expo-router";
+import { useEffect } from "react";
 import { Platform, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AUTH } from "../../components/auth/auth-ui";
-import { useEffect } from "react";
+import { chatTabBadge, useChatUnread } from "../../lib/use-chat-unread";
 import { useRole } from "../context/rolecontext";
-import { useTheme } from "@/hooks/use-app-theme";
 
 const ICONS: Record<string, keyof typeof Feather.glyphMap> = {
   home: "grid",
-  jobs: "briefcase",
-  homes: "home",
+  saved: "heart",
   chats: "message-circle",
   profile: "user",
 };
@@ -32,6 +32,7 @@ const TabIcon = ({
 
 export default function ArtisanDashboardLayout() {
   const { theme: t } = useTheme();
+  const { total: unreadChats } = useChatUnread(); // new messages waiting
   const insets = useSafeAreaInsets();
   const { role, setRole } = useRole();
 
@@ -44,6 +45,20 @@ export default function ArtisanDashboardLayout() {
   // same sizing as the other tab bars in the app
   const baseTabBarHeight = 52;
   const bottomPadding = insets.bottom + (Platform.OS === "android" ? 20 : 8);
+
+  const tab = (name: string, title: string) => (
+    <Tabs.Screen
+      key={name}
+      name={name}
+      options={{
+        title,
+        ...(name === "chats" ? chatTabBadge(unreadChats) : {}),
+        tabBarIcon: ({ color, focused }) => (
+          <TabIcon name={ICONS[name]} color={color} focused={focused} />
+        ),
+      }}
+    />
+  );
 
   return (
     <Tabs
@@ -70,53 +85,16 @@ export default function ArtisanDashboardLayout() {
         },
       }}
     >
-      <Tabs.Screen
-        name="home"
-        options={{
-          title: "Dashboard",
-          tabBarIcon: ({ color, focused }) => (
-            <TabIcon name={ICONS.home} color={color} focused={focused} />
-          ),
-        }}
-      />
-      <Tabs.Screen
-        name="jobs"
-        options={{
-          title: "Jobs",
-          tabBarIcon: ({ color, focused }) => (
-            <TabIcon name={ICONS.jobs} color={color} focused={focused} />
-          ),
-        }}
-      />
-      <Tabs.Screen
-        name="homes"
-        options={{
-          title: "Homes",
-          tabBarIcon: ({ color, focused }) => (
-            <TabIcon name={ICONS.homes} color={color} focused={focused} />
-          ),
-        }}
-      />
-      <Tabs.Screen
-        name="chats"
-        options={{
-          title: "Chats",
-          tabBarIcon: ({ color, focused }) => (
-            <TabIcon name={ICONS.chats} color={color} focused={focused} />
-          ),
-        }}
-      />
-      <Tabs.Screen
-        name="profile"
-        options={{
-          title: "Profile",
-          tabBarIcon: ({ color, focused }) => (
-            <TabIcon name={ICONS.profile} color={color} focused={focused} />
-          ),
-        }}
-      />
-      {/* Not a tab: reached from the dashboard ("Saved homes") */}
-      <Tabs.Screen name="saved" options={{ href: null }} />
+      {tab("home", "Dashboard")}
+      {tab("saved", "Saved")}
+      {tab("chats", "Chats")}
+      {tab("profile", "Profile")}
+
+      {/* Not tabs: opened from the dashboard ("See more", the advert banner and the tiles).
+          The bottom bar stays visible on them. */}
+      <Tabs.Screen name="jobs" options={{ href: null }} />
+      <Tabs.Screen name="homes" options={{ href: null }} />
+      <Tabs.Screen name="rentals" options={{ href: null }} />
     </Tabs>
   );
 }

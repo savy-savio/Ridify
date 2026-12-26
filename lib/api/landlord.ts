@@ -255,17 +255,29 @@ export const landlordApi = {
       buildPropertyForm(input),
     ),
 
-  /** GET /api/v1/landlord/getProperties: the signed-in landlord's properties */
-  getProperties: async (): Promise<LandlordPropertySummary[]> => {
+  /**
+   * GET /api/v1/landlord/getProperties/{landlordId}?page=1&limit=20: the landlord's properties.
+   * The server sends them a page at a time, so every page is loaded and joined here.
+   * Archived and deleted rows are left out (archived ones have their own tab).
+   */
+  getProperties: async (landlordId: string): Promise<LandlordPropertySummary[]> => {
+    const limit = 20;
+    const rows: LandlordPropertySummary[] = [];
     try {
-      const res = await api.get<MyPropertiesResponse>(
-        "/api/v1/landlord/getProperties",
-      );
-      return res.data ?? [];
+      for (let page = 1; page <= 50; page++) {
+        const res = await api.get<MyPropertiesResponse>(
+          `/api/v1/landlord/getProperties/${encodeURIComponent(landlordId)}`,
+          { params: { page, limit } },
+        );
+        rows.push(...(res.data ?? []));
+        const totalPages = res.totalPages ?? 1;
+        if (page >= totalPages || (res.data ?? []).length === 0) break;
+      }
     } catch (e) {
       if (isApiError(e) && e.status === 404) return []; // none uploaded yet
       throw e;
     }
+    return rows.filter((p) => !p.archive && !p.isDeleted);
   },
 
   /** GET /api/v1/landlord/getSingleProperty/{propertyId}: the full record */

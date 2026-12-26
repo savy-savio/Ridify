@@ -1,5 +1,7 @@
 import { useInfiniteQuery, useMutation, useQuery } from "@tanstack/react-query";
 import { useAuthStore } from "../../../store/auth-store";
+import { useUserStore } from "../../../store/user-store";
+import { userIdFromToken } from "../../token-user-id";
 import { queryClient } from "../../query-client";
 import { landlordApi, type PropertyStatus } from "../landlord";
 import type {
@@ -26,11 +28,13 @@ const refreshList = () =>
 
 /** The signed-in landlord's properties (newest data from the server) */
 export const useMyProperties = () => {
-  const hasToken = useAuthStore((s) => !!s.token);
+  const token = useAuthStore((s) => s.token);
+  // the endpoint wants the landlord's own user id in the URL
+  const myId = useUserStore((s) => s.profile?.id) || userIdFromToken(token);
   return useQuery({
-    queryKey: myPropertiesKey,
-    queryFn: landlordApi.getProperties,
-    enabled: hasToken,
+    queryKey: [...myPropertiesKey, "list", myId] as const,
+    queryFn: () => landlordApi.getProperties(myId),
+    enabled: !!token && !!myId,
   });
 };
 

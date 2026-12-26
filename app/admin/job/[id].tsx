@@ -1,337 +1,578 @@
 import { Feather } from "@expo/vector-icons";
 import { Image } from "expo-image";
 import { router, useLocalSearchParams } from "expo-router";
-import {
-  ActivityIndicator,
-  Pressable,
-  RefreshControl,
-  ScrollView,
-  Text,
-  View,
-} from "react-native";
-import {
-  Card,
-  F,
-  Header,
-  Pill,
-  Screen,
-  State,
-  dateOf,
-  useC,
-} from "../../../components/admin/ui";
+import { StatusBar } from "expo-status-bar";
+import React, { useState } from "react";
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+import { AUTH, AuthBackground } from "../../../components/auth/auth-ui";
 import { useAppDialog } from "../../../components/ui/app-dialog";
-import { JOB_STATUS } from "../../../lib/api/admin";
-import type { AdminJob } from "../../../lib/api/admin";
 import { getErrorMessage } from "../../../lib/api/client";
 import {
-  useAdminJob,
-  useAdminJobsByPoster,
+  allJobsKey,
   useChangeJobStatus,
+  useAllJobs,
   useDeleteJob,
-} from "../../../lib/api/queries/adminJobs";
-import { useAdmin } from "../../../store/admin-store";
+  useOneJob,
+} from "../../../lib/api/queries/job";
+import type { JobStatus } from "../../../lib/api/types";
+import { queryClient } from "../../../lib/query-client";
+import { userIdFromToken } from "../../../lib/token-user-id";
+import { useAuthStore } from "../../../store/auth-store";
+import { useUserStore } from "../../../store/user-store";
+import { useTheme, useThemedStyles } from "@/hooks/use-app-theme";
+import type { AppTheme } from "@/constants/app-theme";
 
-/** A titled box of text */
-function TextCard({ icon, label, value }: { icon: any; label: string; value?: string }) {
-  const C = useC();
-  if (!value) return null;
-  return (
-    <Card style={{ padding: 14, gap: 8 }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <View style={{ width: 30, height: 30, borderRadius: 10, backgroundColor: C.orangeSoft, alignItems: "center", justifyContent: "center" }}>
-          <Feather name={icon} size={14} color={C.orange} />
-        </View>
-        <Text style={{ fontFamily: F.s, fontSize: 12.5, color: C.mute }}>{label}</Text>
-      </View>
-      <Text selectable style={{ fontFamily: F.r, fontSize: 13.5, lineHeight: 20, color: C.ink }}>
-        {value}
-      </Text>
-    </Card>
-  );
-}
+const ORANGE = AUTH.orange;
+const RED = "#F0616D";
+
+const STATUS_OPTIONS: { value: JobStatus; label: string }[] = [
+  { value: "open", label: "Open" },
+  { value: "paused", label: "Paused" },
+  { value: "filled", label: "Filled" },
+  { value: "closed", label: "Closed" },
+  { value: "archived", label: "Archived" },
+];
+
+const statusLabel = (status?: string) =>
+  STATUS_OPTIONS.find((o) => o.value === (status ?? "open").toLowerCase())?.label ?? "Open";
+
+const posted = (iso?: string | null) => {
+  if (!iso) return "";
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime())
+    ? ""
+    : d.toLocaleDateString("en-NG", { day: "numeric", month: "short", year: "numeric" });
+};
+
+type FeatherName = React.ComponentProps<typeof Feather>["name"];
+
+/**
+ * "install wiring, read blueprints, and follow safety rules"  ->  list items.
+ * Splits at commas (not inside numbers like 1,000) and at new lines.
+ */
+const toList = (text?: string | null): string[] =>
+  (text ?? "")
+    .split(/,(?!\d)|\n+/)
+    .map((part) =>
+      part
+        .trim()
+        .replace(/^(and|or|&)\s+/i, "")
+        .replace(/[.;]+$/, "")
+        .trim(),
+    )
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1));
 
 export default function JobDetails() {
-  const C = useC();
+  const { theme: t } = useTheme();
+  const styles = useThemedStyles(makeStyles);
+  const insets = useSafeAreaInsets();
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { data: job, isLoading, isError, error, refetch, isRefetching } = useAdminJob(id);
-
-  // the jobs this poster has posted, a page at a time (the one on screen is left out of the list)
-  const more = useAdminJobsByPoster(job?.posterId);
-  const byId = new Map<string, AdminJob>();
-  for (const page of more.data?.pages ?? []) for (const j of page.jobs) byId.set(j.id, j);
-  const others = [...byId.values()].filter((j) => j.id !== id);
-  const postedTotal = more.data?.pages?.[0]?.total ?? 0;
-
-  // if the poster is one of the loaded accounts, we can open their profile
-  const users = useAdmin((s) => s.users) ?? [];
-  const poster = job ? users.find((u) => u.id === job.posterId) : undefined;
-
-  // pop-up used to confirm closing, reopening or deleting this job
+  const jobQuery = useOneJob(id); // GET /api/v1/hr/getByJobId/{jobId}
+  const token = useAuthStore((s) => s.token);
+  // the saved profile may not have the id, so fall back to the one inside the token
+  const myId = useUserStore((s) => s.profile?.id) || userIdFromToken(token);
+  const changeJob = useChangeJobStatus(); // PATCH /api/v1/job/changeStatus/{jobId}
+  const deleteJob = useDeleteJob(); // DELETE /api/v1/job/deleteJob/{jobId}
   const { show: showDialog, dialog } = useAppDialog();
-  const changeStatus = useChangeJobStatus();
-  const removeJob = useDeleteJob();
-  const busy = changeStatus.isPending || removeJob.isPending;
-  const closed = String(job?.status ?? "").toLowerCase() === JOB_STATUS.closed;
 
-  const askStatus = () => {
-    if (!job) return;
-    const next = closed ? JOB_STATUS.open : JOB_STATUS.closed;
-    showDialog({
-      variant: "warning",
-      title: closed ? "Reopen this job?" : "Close this job?",
-      message: closed
-        ? `“${job.title || "This job"}” will be open again.`
-        : `“${job.title || "This job"}” will be marked as closed.`,
-      primaryLabel: closed ? "Reopen" : "Close job",
-      errorTitle: "Could not update the job",
-      // returns the promise: the button shows a spinner until the server answers
-      onPrimary: async () => {
-        await changeStatus.mutateAsync({ id: job.id, status: next });
+  const [showStatuses, setShowStatuses] = useState(false);
+  const [localStatus, setLocalStatus] = useState<string | undefined>(undefined);
+
+  const job = jobQuery.data?.data;
+  // Who posted it: the job itself may not say, so the jobs list is checked as well
+  const allJobs = useAllJobs();
+  const listedPoster = allJobs.data?.data.find((j) => j._id === id)?.posterId;
+  const posterId = job?.posterId || listedPoster || "";
+  const ownerKnown = !!posterId || !allJobs.isLoading;
+  const isMine = !!myId && !!posterId && posterId === myId;
+  const currentStatus = (localStatus ?? job?.status ?? "open").toLowerCase();
+  const busy = changeJob.isPending || deleteJob.isPending;
+  const goBack = () => router.back();
+
+  // pick a new status for my job
+  const updateStatus = (status: JobStatus) => {
+    if (!job || busy || status === currentStatus) return;
+    changeJob.mutate(
+      { jobId: job._id, status },
+      {
+        onSuccess: (res) => {
+          setLocalStatus(res.data?.status ?? status);
+          setShowStatuses(false);
+          // the lists should show the change too
+          queryClient.invalidateQueries({ queryKey: allJobsKey });
+        },
+        onError: (e) =>
+          showDialog({
+            variant: "error",
+            title: "Could not update status",
+            message: getErrorMessage(e),
+            primaryLabel: "OK",
+          }),
       },
-      secondaryLabel: "Cancel",
-    });
+    );
   };
 
-  const askDelete = () => {
-    if (!job) return;
+  // ask first, then delete my job
+  const confirmDelete = () => {
+    if (!job || busy) return;
     showDialog({
       variant: "warning",
-      title: "Delete this job?",
-      message: `“${job.title || "This job"}” will be permanently removed. This action cannot be undone.`,
+      title: "Delete job?",
+      message: `“${job.jobTitle}” will be permanently deleted. This can't be undone.`,
       primaryLabel: "Delete",
       primaryDestructive: true,
-      errorTitle: "Could not delete the job",
-      // the button shows a spinner until the server answers, then we leave this page
-      onPrimary: async () => {
-        await removeJob.mutateAsync(job.id);
-        router.back();
-      },
+      onPrimary: () =>
+        deleteJob.mutate(job._id, {
+          onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: allJobsKey });
+            showDialog({
+              variant: "success",
+              title: "Job deleted",
+              message: "Your job has been removed.",
+              primaryLabel: "Done",
+              onPrimary: () => router.back(),
+            });
+          },
+          onError: (e) =>
+            showDialog({
+              variant: "error",
+              title: "Could not delete job",
+              message: getErrorMessage(e),
+              primaryLabel: "OK",
+            }),
+        }),
       secondaryLabel: "Cancel",
     });
   };
 
-  const reload = () => {
-    refetch();
-    if (job?.posterId) more.refetch();
+  const header = (
+    <View style={styles.header}>
+      <Pressable style={styles.backButton} onPress={goBack}>
+        <Feather name="chevron-left" size={20} color={t.text} />
+      </Pressable>
+      <Text style={styles.headerTitle} numberOfLines={1}>
+        Job details
+      </Text>
+    </View>
+  );
+
+  if (!job) {
+    return (
+      <View style={styles.screen}>
+        <StatusBar style={t.statusBar} backgroundColor={t.bgTop} translucent={false} />
+        <AuthBackground />
+        <SafeAreaView style={{ flex: 1 }} edges={["top", "left", "right"]}>
+          {header}
+          <View style={styles.center}>
+            {jobQuery.isLoading ? (
+              <ActivityIndicator color={ORANGE} />
+            ) : (
+              <>
+                <Feather name="alert-circle" size={26} color={ORANGE} />
+                <Text style={styles.centerTitle}>
+                  {jobQuery.isError ? "Couldn’t load this job" : "Job not found"}
+                </Text>
+                <Text style={styles.centerSub}>
+                  {jobQuery.isError
+                    ? getErrorMessage(jobQuery.error)
+                    : "This job may have been closed or removed."}
+                </Text>
+                <Pressable
+                  style={styles.button}
+                  onPress={jobQuery.isError ? () => jobQuery.refetch() : goBack}
+                >
+                  <Text style={styles.buttonText}>{jobQuery.isError ? "Try again" : "Go back"}</Text>
+                </Pressable>
+              </>
+            )}
+          </View>
+        </SafeAreaView>
+        {dialog}
+      </View>
+    );
+  }
+
+  const statusTone =
+    currentStatus === "open"
+      ? t.green
+      : currentStatus === "paused"
+        ? t.amber
+        : currentStatus === "filled"
+          ? t.blue
+          : t.muted;
+
+  const facts = [
+    job.experience ? { icon: "clock" as FeatherName, label: "Experience", value: job.experience } : null,
+    posted(job.createdAt)
+      ? { icon: "calendar" as FeatherName, label: "Posted", value: posted(job.createdAt) }
+      : null,
+  ].filter(Boolean) as { icon: FeatherName; label: string; value: string }[];
+
+  /* A titled card */
+  const card = (icon: FeatherName, title: string, children: React.ReactNode) => (
+    <View style={styles.card}>
+      <View style={styles.cardHeader}>
+        <View style={styles.cardIcon}>
+          <Feather name={icon} size={16} color={t.accentText} />
+        </View>
+        <Text style={styles.cardTitle}>{title}</Text>
+      </View>
+      {children}
+    </View>
+  );
+
+  /* Plain paragraph card */
+  const textSection = (icon: FeatherName, title: string, body?: string) =>
+    body?.trim() ? card(icon, title, <Text style={styles.body}>{body.trim()}</Text>) : null;
+
+  /* Card with a bullet list when the text has commas */
+  const listSection = (icon: FeatherName, title: string, body?: string) => {
+    const items = toList(body);
+    if (items.length === 0) return null;
+    if (items.length === 1) return card(icon, title, <Text style={styles.body}>{body?.trim()}</Text>);
+    return card(
+      icon,
+      title,
+      <View style={styles.list}>
+        {items.map((item, i) => (
+          <View key={`${i}-${item}`} style={styles.listRow}>
+            <View style={styles.bullet} />
+            <Text style={styles.listText}>{item}</Text>
+          </View>
+        ))}
+      </View>,
+    );
   };
 
   return (
-    <Screen>
-      <Header back eyebrow="Job posting" title="Job details" />
+    <View style={styles.screen}>
+      <StatusBar style={t.statusBar} backgroundColor={t.bgTop} translucent={false} />
+      <AuthBackground />
 
-      {!job ? (
-        <ScrollView
-          contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 30, flexGrow: 1 }}
-          refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={() => refetch()} tintColor={C.orange} />}
-        >
-          <State
-            loading={isLoading}
-            error={isError ? getErrorMessage(error) : ""}
-            empty
-            emptyText="This job no longer exists."
-            retry={() => refetch()}
-            children={null}
-          />
-        </ScrollView>
-      ) : (
-        <ScrollView
-          showsVerticalScrollIndicator={false}
-          contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 30, gap: 14 }}
-          refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={reload} tintColor={C.orange} />}
-        >
-          {/* Summary */}
-          <View style={{ backgroundColor: C.navy, borderRadius: 24, padding: 22, alignItems: "center", gap: 8 }}>
-            <View style={{ width: 58, height: 58, borderRadius: 29, backgroundColor: C.orange, alignItems: "center", justifyContent: "center" }}>
-              <Feather name="briefcase" size={24} color="#FFFFFF" />
-            </View>
-            <Text style={{ fontFamily: F.b, fontSize: 18, color: "#FFFFFF", textAlign: "center", marginTop: 4 }}>
-              {job.title || "Untitled job"}
-            </Text>
-            <Text style={{ fontFamily: F.r, fontSize: 11.5, color: "rgba(255,255,255,0.7)" }}>
-              Posted {dateOf(job.createdAt)}
-            </Text>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 8, marginTop: 6 }}>
-              {!!job.status && (
-                <Pill tone={closed ? "occupied" : "available"} label={job.status} />
-              )}
-              {!!job.experience && (
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: "rgba(255,255,255,0.14)", paddingHorizontal: 12, height: 26, borderRadius: 13 }}>
-                  <Feather name="award" size={12} color="#FFFFFF" />
-                  <Text style={{ fontFamily: F.s, fontSize: 11.5, color: "#FFFFFF" }}>{job.experience} experience</Text>
+      <SafeAreaView style={{ flex: 1 }} edges={["top", "left", "right"]}>
+        {header}
+
+        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}>
+          {/* Title block */}
+          <View style={styles.hero}>
+            {!!job.image && (
+              <View style={styles.coverWrap}>
+                <Image source={{ uri: job.image }} style={styles.cover} contentFit="contain" />
+              </View>
+            )}
+            <View style={styles.badges}>
+              <View style={[styles.badge, { backgroundColor: `${statusTone}22` }]}>
+                <View style={[styles.badgeDot, { backgroundColor: statusTone }]} />
+                <Text style={[styles.badgeText, { color: statusTone }]}>{statusLabel(currentStatus)}</Text>
+              </View>
+              {isMine && (
+                <View style={[styles.badge, { backgroundColor: t.w(0.08) }]}>
+                  <Feather name="user-check" size={12} color={t.text} />
+                  <Text style={[styles.badgeText, { color: t.text }]}>Your job</Text>
                 </View>
               )}
             </View>
+            <Text style={styles.title}>{job.jobTitle}</Text>
           </View>
 
-          {/* Job picture (only when the job has one) */}
-          {!!job.image && (
-            <Image
-              source={{ uri: job.image }}
-              style={{ width: "100%", height: 260, borderRadius: 24, backgroundColor: C.chip }}
-              contentFit="contain"
-              transition={200}
-            />
-          )}
-
-          <TextCard icon="info" label="About the job" value={job.about} />
-          <TextCard icon="align-left" label="Description" value={job.description} />
-          <TextCard icon="book-open" label="Qualification" value={job.qualification} />
-
-          {/* Poster + ids */}
-          <Text style={{ fontFamily: F.m, fontSize: 15, color: C.ink, marginTop: 6 }}>Posted by</Text>
-          <Card>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 12, padding: 14 }}>
-              <View style={{ width: 36, height: 36, borderRadius: 11, backgroundColor: C.chip, alignItems: "center", justifyContent: "center" }}>
-                <Feather name="user" size={16} color={C.ink} />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={{ fontFamily: F.r, fontSize: 10.5, color: C.mute }}>
-                  {poster ? poster.name : "Account ID"}
-                </Text>
-                <Text selectable style={{ fontFamily: poster ? F.s : "Courier", fontSize: 12.5, color: C.ink }}>
-                  {poster ? poster.email || poster.id : job.posterId || "—"}
-                </Text>
-              </View>
-              {!!poster && (
-                <Pressable hitSlop={8} onPress={() => router.push(`/admin/user/${poster.id}` as any)}>
-                  <Text style={{ fontFamily: F.s, fontSize: 12.5, color: C.orange }}>View</Text>
-                </Pressable>
-              )}
-            </View>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 12, padding: 14, borderTopWidth: 1, borderColor: C.line }}>
-              <View style={{ width: 36, height: 36, borderRadius: 11, backgroundColor: C.chip, alignItems: "center", justifyContent: "center" }}>
-                <Feather name="hash" size={16} color={C.ink} />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={{ fontFamily: F.r, fontSize: 10.5, color: C.mute }}>Job ID</Text>
-                <Text selectable style={{ fontFamily: "Courier", fontSize: 12.5, color: C.ink }}>{job.id}</Text>
-              </View>
-            </View>
-          </Card>
-
-          {/* Admin actions */}
-          <Text style={{ fontFamily: F.m, fontSize: 15, color: C.ink, marginTop: 6 }}>Manage this job</Text>
-          <View style={{ gap: 10 }}>
-            <Pressable
-              disabled={busy}
-              onPress={askStatus}
-              style={({ pressed }) => ({
-                height: 50,
-                borderRadius: 25,
-                flexDirection: "row",
-                alignItems: "center",
-                justifyContent: "center",
-                gap: 8,
-                backgroundColor: C.chip,
-                borderWidth: 1,
-                borderColor: C.line,
-                opacity: busy ? 0.6 : pressed ? 0.9 : 1,
-              })}
-            >
-              <Feather name={closed ? "unlock" : "lock"} size={16} color={C.ink} />
-              <Text style={{ fontFamily: F.s, fontSize: 13.5, color: C.ink }}>
-                {closed ? "Reopen job" : "Close job"}
-              </Text>
-            </Pressable>
-
-            <Pressable
-              disabled={busy}
-              onPress={askDelete}
-              style={({ pressed }) => ({
-                height: 50,
-                borderRadius: 25,
-                flexDirection: "row",
-                alignItems: "center",
-                justifyContent: "center",
-                gap: 8,
-                backgroundColor: C.redSoft,
-                opacity: busy ? 0.6 : pressed ? 0.9 : 1,
-              })}
-            >
-              <Feather name="trash-2" size={16} color={C.red} />
-              <Text style={{ fontFamily: F.s, fontSize: 13.5, color: C.red }}>Delete job</Text>
-            </Pressable>
-          </View>
-
-          {/* Other jobs by the same poster */}
-          {!!job.posterId && (
-            <>
-              <Text style={{ fontFamily: F.m, fontSize: 15, color: C.ink, marginTop: 6 }}>
-                More jobs by this poster{postedTotal > 0 ? ` (${postedTotal} in total)` : ""}
-              </Text>
-
-              {more.isLoading ? (
-                <ActivityIndicator color={C.orange} style={{ marginVertical: 12 }} />
-              ) : more.isError && others.length === 0 ? (
-                <View style={{ alignItems: "flex-start", gap: 8 }}>
-                  <Text style={{ fontFamily: F.r, fontSize: 12.5, color: C.mute }}>
-                    {getErrorMessage(more.error)}
-                  </Text>
-                  <Pressable onPress={() => more.refetch()}>
-                    <Text style={{ fontFamily: F.s, fontSize: 12.5, color: C.orange }}>Try again</Text>
-                  </Pressable>
-                </View>
-              ) : (
-                <>
-                  {others.length === 0 && !more.hasNextPage && (
-                    <Text style={{ fontFamily: F.r, fontSize: 12.5, color: C.mute }}>
-                      This is the only job this poster has posted.
+          {/* Quick facts */}
+          {facts.length > 0 && (
+            <View style={styles.facts}>
+              {facts.map((f) => (
+                <View key={f.label} style={styles.factTile}>
+                  <View style={styles.factIcon}>
+                    <Feather name={f.icon} size={16} color={t.accentText} />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.factLabel}>{f.label}</Text>
+                    <Text style={styles.factValue} numberOfLines={2}>
+                      {f.value}
                     </Text>
-                  )}
-
-                  {others.map((j) => (
-                    <Pressable
-                      key={j.id}
-                      onPress={() => router.push(`/admin/job/${j.id}` as any)}
-                      style={({ pressed }) => ({ opacity: pressed ? 0.92 : 1 })}
-                    >
-                      <Card style={{ flexDirection: "row", alignItems: "center", gap: 12, padding: 12 }}>
-                        <View style={{ width: 40, height: 40, borderRadius: 12, backgroundColor: C.orangeSoft, alignItems: "center", justifyContent: "center" }}>
-                          <Feather name="briefcase" size={17} color={C.orange} />
-                        </View>
-                        <View style={{ flex: 1 }}>
-                          <Text numberOfLines={1} style={{ fontFamily: F.s, fontSize: 13.5, color: C.ink }}>
-                            {j.title || "Untitled job"}
-                          </Text>
-                          <Text style={{ fontFamily: F.r, fontSize: 11.5, color: C.mute, marginTop: 2 }}>
-                            Posted {dateOf(j.createdAt)}
-                            {j.experience ? ` · ${j.experience}` : ""}
-                          </Text>
-                        </View>
-                        <Feather name="chevron-right" size={18} color={C.mute} />
-                      </Card>
-                    </Pressable>
-                  ))}
-
-                  {more.hasNextPage && (
-                    <Pressable
-                      disabled={more.isFetchingNextPage}
-                      onPress={() => more.fetchNextPage()}
-                      style={({ pressed }) => ({
-                        height: 46,
-                        borderRadius: 14,
-                        backgroundColor: C.chip,
-                        borderWidth: 1,
-                        borderColor: C.line,
-                        alignItems: "center",
-                        justifyContent: "center",
-                        opacity: pressed ? 0.9 : 1,
-                      })}
-                    >
-                      {more.isFetchingNextPage ? (
-                        <ActivityIndicator color={C.orange} />
-                      ) : (
-                        <Text style={{ fontFamily: F.s, fontSize: 13, color: C.ink }}>Show more</Text>
-                      )}
-                    </Pressable>
-                  )}
-                </>
-              )}
-            </>
+                  </View>
+                </View>
+              ))}
+            </View>
           )}
+
+          {textSection("info", "About the role", job.aboutJob)}
+          {listSection("file-text", "Job description", job.description)}
+          {listSection("award", "Qualification", job.qualification)}
         </ScrollView>
-      )}
+
+        {!ownerKnown ? null : isMine ? (
+          /* My job: change its status or delete it */
+          <View style={[styles.footer, { paddingBottom: insets.bottom + 12 }]}>
+            {showStatuses && (
+              <View style={styles.statusRow}>
+                {STATUS_OPTIONS.map((option) => {
+                  const selected = currentStatus === option.value;
+                  return (
+                    <Pressable
+                      key={option.value}
+                      disabled={busy}
+                      onPress={() => updateStatus(option.value)}
+                      style={[styles.statusChip, selected && styles.statusChipOn]}
+                    >
+                      <Text style={[styles.statusChipText, selected && { color: "#FFFFFF" }]}>
+                        {option.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            )}
+            <View style={styles.ownerRow}>
+              <Pressable
+                disabled={busy}
+                style={({ pressed }) => [styles.statusButton, pressed && { opacity: 0.9 }]}
+                onPress={() => setShowStatuses((v) => !v)}
+              >
+                {changeJob.isPending ? (
+                  <ActivityIndicator color="#FFFFFF" />
+                ) : (
+                  <>
+                    <Feather name="refresh-cw" size={16} color="#FFFFFF" />
+                    <Text style={styles.applyText}>Change status</Text>
+                  </>
+                )}
+              </Pressable>
+              <Pressable
+                disabled={busy}
+                style={({ pressed }) => [styles.deleteButton, pressed && { opacity: 0.9 }]}
+                onPress={confirmDelete}
+              >
+                {deleteJob.isPending ? (
+                  <ActivityIndicator color={RED} />
+                ) : (
+                  <>
+                    <Feather name="trash-2" size={16} color={RED} />
+                    <Text style={styles.deleteText}>Delete</Text>
+                  </>
+                )}
+              </Pressable>
+            </View>
+          </View>
+        ) : (
+          /* Someone else's job: apply */
+          <View style={[styles.footer, { paddingBottom: insets.bottom + 12 }]}>
+            <Pressable
+              style={({ pressed }) => [styles.applyButton, pressed && { opacity: 0.9 }]}
+              onPress={() =>
+                router.push({
+                  pathname: "/jobs/apply" as any,
+                  params: { jobId: job._id, title: job.jobTitle },
+                })
+              }
+            >
+              <Feather name="send" size={16} color="#FFFFFF" />
+              <Text style={styles.applyText}>Apply for this job</Text>
+            </Pressable>
+          </View>
+        )}
+      </SafeAreaView>
       {dialog}
-    </Screen>
+    </View>
   );
 }
+
+const makeStyles = (t: AppTheme) =>
+  StyleSheet.create({
+    screen: { flex: 1, backgroundColor: t.bg },
+    header: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 12,
+      paddingHorizontal: 20,
+      paddingTop: 12,
+      paddingBottom: 14,
+      borderBottomWidth: 1,
+      borderBottomColor: t.w(0.06),
+    },
+    backButton: {
+      width: 40,
+      height: 40,
+      borderRadius: 20,
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: t.w(0.06),
+    },
+    headerTitle: { flex: 1, fontFamily: "PlusJakartaSans-Bold", fontSize: 18, color: t.text },
+    content: { padding: 20, paddingBottom: 28, gap: 16 },
+
+    /* title block */
+    hero: {
+      padding: 16,
+      borderRadius: 22,
+      borderWidth: 1,
+      borderColor: t.cardBorder,
+      backgroundColor: t.card,
+    },
+    coverWrap: {
+      height: 190,
+      borderRadius: 16,
+      overflow: "hidden",
+      marginBottom: 16,
+      backgroundColor: t.fill,
+    },
+    cover: { width: "100%", height: "100%" },
+    badges: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+    badge: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 6,
+      paddingHorizontal: 12,
+      paddingVertical: 6,
+      borderRadius: 14,
+    },
+    badgeDot: { width: 7, height: 7, borderRadius: 4 },
+    badgeText: { fontFamily: "PlusJakartaSans-SemiBold", fontSize: 12 },
+    title: {
+      marginTop: 12,
+      fontFamily: "PlusJakartaSans-Bold",
+      fontSize: 23,
+      lineHeight: 30,
+      color: t.text,
+    },
+
+    /* quick facts */
+    facts: { flexDirection: "row", gap: 12 },
+    factTile: {
+      flex: 1,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 10,
+      padding: 14,
+      borderRadius: 18,
+      borderWidth: 1,
+      borderColor: t.cardBorder,
+      backgroundColor: t.card,
+    },
+    factIcon: {
+      width: 36,
+      height: 36,
+      borderRadius: 12,
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: t.orangeSoft,
+    },
+    factLabel: { fontFamily: "PlusJakartaSans-Regular", fontSize: 11.5, color: t.muted },
+    factValue: { marginTop: 2, fontFamily: "PlusJakartaSans-Bold", fontSize: 13.5, color: t.text },
+
+    /* section cards */
+    card: {
+      padding: 16,
+      borderRadius: 22,
+      borderWidth: 1,
+      borderColor: t.cardBorder,
+      backgroundColor: t.card,
+    },
+    cardHeader: { flexDirection: "row", alignItems: "center", gap: 10, marginBottom: 14 },
+    cardIcon: {
+      width: 34,
+      height: 34,
+      borderRadius: 11,
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: t.orangeSoft,
+    },
+    cardTitle: { fontFamily: "PlusJakartaSans-Bold", fontSize: 16, color: t.text },
+    body: {
+      fontFamily: "PlusJakartaSans-Regular",
+      fontSize: 14,
+      lineHeight: 22,
+      color: t.w(0.85),
+    },
+    list: { gap: 12 },
+    listRow: { flexDirection: "row", alignItems: "flex-start", gap: 12 },
+    bullet: {
+      width: 7,
+      height: 7,
+      borderRadius: 4,
+      marginTop: 8,
+      backgroundColor: ORANGE,
+    },
+    listText: {
+      flex: 1,
+      fontFamily: "PlusJakartaSans-Regular",
+      fontSize: 14,
+      lineHeight: 22,
+      color: t.w(0.85),
+    },
+    footer: {
+      paddingHorizontal: 20,
+      paddingTop: 12,
+      borderTopWidth: 1,
+      borderTopColor: t.w(0.08),
+      backgroundColor: t.bg,
+    },
+    applyButton: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 8,
+      height: 52,
+      borderRadius: 26,
+      backgroundColor: ORANGE,
+    },
+    applyText: { fontFamily: "PlusJakartaSans-Bold", fontSize: 15, color: "#FFFFFF" },
+
+    // my job: status and delete
+    statusRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 12 },
+    statusChip: {
+      paddingHorizontal: 14,
+      paddingVertical: 8,
+      borderRadius: 16,
+      borderWidth: 1,
+      borderColor: t.w(0.14),
+      backgroundColor: t.w(0.05),
+    },
+    statusChipOn: { backgroundColor: ORANGE, borderColor: ORANGE },
+    statusChipText: { fontFamily: "PlusJakartaSans-SemiBold", fontSize: 13, color: t.text },
+    ownerRow: { flexDirection: "row", gap: 12 },
+    statusButton: {
+      flex: 1,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 8,
+      height: 52,
+      borderRadius: 26,
+      backgroundColor: ORANGE,
+    },
+    deleteButton: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 8,
+      height: 52,
+      paddingHorizontal: 22,
+      borderRadius: 26,
+      borderWidth: 1.5,
+      borderColor: RED,
+    },
+    deleteText: { fontFamily: "PlusJakartaSans-Bold", fontSize: 15, color: RED },
+
+    center: { alignItems: "center", paddingVertical: 70, paddingHorizontal: 30, gap: 10 },
+    centerTitle: {
+      fontFamily: "PlusJakartaSans-Bold",
+      fontSize: 17,
+      color: t.text,
+      textAlign: "center",
+    },
+    centerSub: {
+      fontFamily: "PlusJakartaSans-Regular",
+      fontSize: 13,
+      color: t.muted,
+      textAlign: "center",
+    },
+    button: {
+      marginTop: 12,
+      paddingHorizontal: 22,
+      paddingVertical: 11,
+      borderRadius: 18,
+      backgroundColor: ORANGE,
+    },
+    buttonText: { fontFamily: "PlusJakartaSans-Bold", fontSize: 13, color: "#FFFFFF" },
+  });

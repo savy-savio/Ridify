@@ -5,12 +5,14 @@ import type { RoleSelectRequest } from "./types";
  * choices. This is the only place that needs to change.
  */
 
-export type SearchingFor = "home" | "work";
+export type SearchingFor = "home" | "work" | "rental";
 
 // saved as searchingFor
 export const SEARCHING_FOR_API: Record<SearchingFor, string> = {
   home: "findAHome",
   work: "findWork",
+  // the backend accepts exactly: findAHome, findWork, rental
+  rental: "rental",
 };
 
 // saved role fields for each role the user can pick in the app.
@@ -30,6 +32,10 @@ export const ROLE_BODY: Record<string, RoleSelectRequest> = {
   jobAgent: { roleForJob: "hr" }, // "jobAgent" is no longer accepted
   artisanEmployer: { roleForJob: "artisanEmployer" },
   jobSeeker: { roleForJob: "jobSeeker" },
+  // Rentals: "rentalUser" rents things, "owner" lists things for rent (needs KYC).
+  // CHECK AGAINST YOUR BACKEND: the field name roleSelect expects for these.
+  rentalUser: { roleForRental: "rentalUser" },
+  owner: { roleForRental: "owner" },
 };
 
 /**
@@ -45,10 +51,15 @@ export type AppRole =
   | "landlord"
   | "work"
   | "artisan"
-  | "employer";
+  | "employer"
+  | "rentalUser"
+  | "owner";
 
 const squash = (v?: string | null) =>
-  (v ?? "").trim().toLowerCase().replace(/[\s_-]/g, "");
+  (v ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_-]/g, "");
 
 const ROLE_FOR_HOME_TO_APP: Record<string, AppRole> = {
   user: "home",
@@ -67,6 +78,15 @@ const ROLE_FOR_JOB_TO_APP: Record<string, AppRole> = {
   artisanemployer: "employer",
 };
 
+const ROLE_FOR_RENTAL_TO_APP: Record<string, AppRole> = {
+  rentaluser: "rentalUser",
+  owner: "owner",
+};
+
+/** An exact roleForRental value -> app role, or null if it is not one of the server values */
+export const appRoleFromRentalValue = (v?: string | null): AppRole | null =>
+  ROLE_FOR_RENTAL_TO_APP[squash(v)] ?? null;
+
 /** An exact roleForHome value -> app role, or null if it is not one of the server values */
 export const appRoleFromHomeValue = (v?: string | null): AppRole | null =>
   ROLE_FOR_HOME_TO_APP[squash(v)] ?? null;
@@ -78,9 +98,11 @@ export const appRoleFromJobValue = (v?: string | null): AppRole | null =>
 /** A role id saved on the phone (any server value) -> app role id */
 export const normalizeAppRole = (id?: string | null): string | null => {
   if (!id) return null;
-  return (
-    appRoleFromJobValue(id) ?? appRoleFromHomeValue(id) ?? id
-  );
+  const squashed = squash(id);
+  // "owner" is also a landlord word, so only the rental ids are matched here
+  if (squashed === "rentaluser" || id === "owner")
+    return appRoleFromRentalValue(id);
+  return appRoleFromJobValue(id) ?? appRoleFromHomeValue(id) ?? id;
 };
 
 /**
@@ -121,6 +143,8 @@ export const fromApiSearchingFor = (
     )
   )
     return "home";
+  if (["rental", "rentals", "findrental", "findrentals"].includes(v))
+    return "rental";
   if (
     [
       "work",
@@ -157,9 +181,22 @@ const ARTISAN_WORDS = ["artisan", "skilledworker", "skilled"];
  * ('home' | 'landlord' | 'admin' | 'work' | 'artisan' | 'employer'), or null if nothing saved.
  */
 export const roleFromServer = (
-  fields: { roleForHome?: string | null; roleForJob?: string | null },
+  fields: {
+    roleForHome?: string | null;
+    roleForJob?: string | null;
+    roleForRental?: string | null;
+  },
   prefer?: SearchingFor | null,
 ): string | null => {
+  const fromRental = () => {
+    const rental = chosen(fields.roleForRental);
+    const role = rental ? (appRoleFromRentalValue(rental) ?? null) : null;
+    // The server gives EVERY new account roleForRental: "rentalUser" as a default.
+    // That is not a choice: it only counts once they said they want rentals.
+    // ("owner" is never a default, so it always counts.)
+    if (role === "rentalUser" && prefer !== "rental") return null;
+    return role;
+  };
   const fromHome = () => {
     // "user" is both the account default and what "Looking for a Home" saves.
     // It only counts as a choice once they said they are looking for a home.
@@ -176,14 +213,16 @@ export const roleFromServer = (
     return appRoleFromJobValue(job) ?? "work";
   };
   // look at the side they are searching for first
+  if (prefer === "rental") return fromRental();
   return prefer === "work"
-    ? (fromJob() ?? fromHome())
-    : (fromHome() ?? fromJob());
+    ? (fromJob() ?? fromHome() ?? fromRental())
+    : (fromHome() ?? fromJob() ?? fromRental());
 };
 
 // ---------- the account role the server sends at login ----------
 
 export type AccountRole =
+  | "rentalUser"
   | "admin"
   | "landlord"
   | "home"
@@ -213,8 +252,9 @@ export const roleFromAccountRole = (
 ): AccountRole | null => {
   const r = clean(role).replace(/[\s_-]/g, "");
   if (!r) return null;
+  if (r === "rentaluser") return "rentalUser";
   const exact = appRoleFromJobValue(r) ?? appRoleFromHomeValue(r);
-  if (exact) return exact;
+  if (exact && exact !== "owner") return exact;
   if (ADMIN_WORDS.includes(r)) return "admin";
   if (LANDLORD_WORDS.includes(r)) return "landlord";
   if (ARTISAN_WORDS.includes(r)) return "artisan";

@@ -1,10 +1,13 @@
+import type { AppTheme } from "@/constants/app-theme";
+import { useTheme, useThemedStyles } from "@/hooks/use-app-theme";
 import { Feather } from "@expo/vector-icons";
-import * as ImagePicker from "expo-image-picker";
+import { useIsFocused } from "@react-navigation/native";
 import { router, useLocalSearchParams } from "expo-router";
 import { StatusBar } from "expo-status-bar";
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  Image,
+  ActivityIndicator,
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -14,38 +17,39 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
-import Svg, { Circle, Path } from "react-native-svg";
-import { AUTH, AuthBackground } from "../../components/auth/auth-ui";
-import { useAppDialog } from "../../components/ui/app-dialog";
 import {
-  ChatMessage,
-  MessageStatus,
-  useChats,
-} from "../context/chatcontext";
-import { useTheme, useThemedStyles } from '@/hooks/use-app-theme'
-import type { AppTheme } from '@/constants/app-theme'
+  SafeAreaView,
+  useSafeAreaInsets,
+} from "react-native-safe-area-context";
+import { AUTH, AuthBackground } from "../../components/auth/auth-ui";
+import { ChatAvatar } from "../../components/chats/chat-avatar";
+import { useAppDialog } from "../../components/ui/app-dialog";
+import { ApiMessage, UNKNOWN_CHAT_NAME, otherPersonOf } from "../../lib/api/chat";
+import { getErrorMessage } from "../../lib/api/client";
+import {
+  useConversation,
+  useConversations,
+  useMessages,
+  useSendMessage
+} from "../../lib/api/queries/chat";
+
+
+import { useUserDashboard } from "../../lib/api/queries/userProperties";
+import { userIdFromToken } from "../../lib/token-user-id";
+import { useAuthStore } from "../../store/auth-store";
+import { useChatInbox } from "../../store/chat-inbox-store";
+import { useChatSeen } from "../../store/chat-seen-store";
+import { useUserStore } from "../../store/user-store";
 
 /* ----------------------------- Colours ----------------------------- */
 const ORANGE = AUTH.orange;
 
-// DEV ONLY: fakes a reply, typing indicator and read ticks so you can test the
-// UI without a backend. Set to false once real messages come from a server.
-const SIMULATE_REPLIES = false;
-
-const SAMPLE_REPLIES = [
-  "Okay, noted 👍",
-  "Thanks for reaching out!",
-  "Sure, that works for me.",
-  "Can we talk about the details?",
-  "I’ll get back to you shortly.",
-];
-
-// The pop-up fades out first, then the phone's camera or photo picker opens.
-// (Opening them while the pop-up is still closing can fail on iPhones.)
-const afterDialogCloses = (fn: () => void) => setTimeout(fn, 300);
-
 const pad = (n: number) => (n < 10 ? `0${n}` : `${n}`);
+
+const toTime = (iso: string) => {
+  const ms = new Date(iso).getTime();
+  return Number.isFinite(ms) ? ms : Date.now();
+};
 
 const formatTime = (timestamp: number) => {
   const d = new Date(timestamp);
@@ -75,259 +79,291 @@ const getInitials = (name: string) =>
     .join("")
     .toUpperCase();
 
-// ticks sit on the orange "sent" bubble, so they stay light in both themes
-const tickColor = (status?: MessageStatus) => {
-  if (status === "read") return "#5CC8FF";
-  if (status === "delivered") return "rgba(255,255,255,0.85)";
-  return "rgba(255,255,255,0.55)";
-};
-
 type ListItem =
   | { kind: "day"; key: string; label: string }
-  | { kind: "message"; key: string; message: ChatMessage };
+  | { kind: "message"; key: string; message: ApiMessage; createdAt: number };
 
-const MapPreview = () => {
-  const { theme: t } = useTheme()
-  const styles = useThemedStyles(makeStyles)
-  return (
-  <View style={styles.mapWrapper}>
-    <Svg width="100%" height={90} viewBox="0 0 260 90">
-      <Path
-        d="M10 70 Q 70 20, 130 45 T 250 20"
-        stroke={t.w(0.35)}
-        strokeWidth={3}
-        fill="none"
-        strokeLinecap="round"
-      />
-      <Circle cx="140" cy="40" r="5" fill={ORANGE} />
-    </Svg>
-    <View style={styles.mapPin}>
-      <Feather name="map-pin" size={18} color={ORANGE} />
-    </View>
-  </View>
-)
-};
-
-/* ------------------------------- Screen ------------------------------- */
+/**
+ * This screen is opened with:
+ *   id              the OTHER person's user id (the receiver)       - required
+ *   name, context   shown in the header / context card              - optional
+ *   conversationId  when you already have it (e.g. from a push
+ *                   notification) the "find or create" call is skipped - optional
+ */
 const ChatThread = () => {
-  const { theme: t } = useTheme()
-  const styles = useThemedStyles(makeStyles)
+  const { theme: t } = useTheme();
+  const styles = useThemedStyles(makeStyles);
   const { show: showDialog, dialog } = useAppDialog();
-  const { id, name, context } = useLocalSearchParams<{
-    id?: string;
-    name?: string;
-    context?: string;
-  }>();
-  const conversationId = id ?? "general";
+  const isFocused = useIsFocused();
 
   const {
-    openConversation,
-    getConversation,
-    sendMessage,
-    receiveMessage,
-    updateMyMessagesStatus,
-  } = useChats();
+    id,
+    name,
+    image: imageParam,
+    context,
+    conversationId: knownConversationId,
+  } = useLocalSearchParams<{
+    id?: string;
+    name?: string;
+    image?: string;
+    context?: string;
+    conversationId?: string;
+  }>();
 
-  const conversation = getConversation(conversationId);
-  const contactName = conversation?.name ?? name ?? "Conversation";
-  const contextText = conversation?.context ?? context;
-  const messages = conversation?.messages;
+  const token = useAuthStore((s) => s.token);
+  const myId = useUserStore((s) => s.profile?.id) || userIdFromToken(token);
+
+  const receiverId = id ?? "";
+  // when the name was not passed in (or is only a placeholder), look it up on the dashboard
+  const PLACEHOLDERS = [
+    "",
+    "Landlord",
+    "Rental owner",
+    "Conversation",
+    UNKNOWN_CHAT_NAME,
+  ];
+  const nameKnown = !!name && !PLACEHOLDERS.includes(name);
+  const dashboard = useUserDashboard(!nameKnown && !!receiverId);
+  // the name the server sent in GET /api/v1/chat/conversations, if it sends one
+  const serverConversations = useConversations();
+  const serverPerson = (serverConversations.data ?? [])
+    .map((c) => ({ ...otherPersonOf(c, myId), convId: c.id }))
+    .find(
+      (p) =>
+        p.id === receiverId ||
+        p.convId === receiverId ||
+        (!!knownConversationId && p.convId === knownConversationId),
+    );
+  const serverName = serverPerson?.name;
+  // their profile picture: from the server list, else the one this screen was opened with
+  const contactImage = serverPerson?.image || imageParam || "";
+  const contactName: string = nameKnown
+    ? (name as string)
+    : serverName ||
+      dashboard.data?.names?.[receiverId] ||
+      (name && !PLACEHOLDERS.includes(name) ? name : "") ||
+      UNKNOWN_CHAT_NAME;
+
+  // 1) find or create the conversation with this person
+  const conversationQuery = useConversation(
+    knownConversationId ? undefined : receiverId,
+  );
+  const conversationId = knownConversationId || conversationQuery.data?.id;
+
+  // 2) load its messages (refreshes every few seconds while this screen is in front)
+  const messagesQuery = useMessages(conversationId, isFocused);
+  const sendMutation = useSendMessage(conversationId, myId);
 
   const [draft, setDraft] = useState("");
-  const [typing, setTyping] = useState(false);
-  const scrollRef = useRef<ScrollView>(null);
-  const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
-
-  // Create / update the conversation when the screen opens
+  const insets = useSafeAreaInsets();
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
   useEffect(() => {
-    openConversation(conversationId, { name, context });
-  }, [conversationId, name, context, openConversation]);
-
-  // Clear any pending simulated timers when leaving the screen
-  useEffect(() => {
+    const showEvent =
+      Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
+    const hideEvent =
+      Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide";
+    const show = Keyboard.addListener(showEvent, () => setKeyboardOpen(true));
+    const hide = Keyboard.addListener(hideEvent, () => setKeyboardOpen(false));
     return () => {
-      timers.current.forEach(clearTimeout);
+      show.remove();
+      hide.remove();
     };
   }, []);
+  const scrollRef = useRef<ScrollView>(null);
+
+  const openingChat = !knownConversationId && conversationQuery.isLoading;
+  const openingFailed = !knownConversationId && conversationQuery.isError;
+  const loadingMessages = !!conversationId && messagesQuery.isLoading;
+  const messagesFailed = messagesQuery.isError && !messagesQuery.data;
+
+  const messages = messagesQuery.data;
 
   const items = useMemo(() => {
     const result: ListItem[] = [];
     let lastDay = "";
     (messages ?? []).forEach((message) => {
-      const dayKey = new Date(message.createdAt).toDateString();
+      const createdAt = toTime(message.createdAt);
+      const dayKey = new Date(createdAt).toDateString();
       if (dayKey !== lastDay) {
         result.push({
           kind: "day",
           key: `day-${dayKey}`,
-          label: dayLabel(message.createdAt),
+          label: dayLabel(createdAt),
         });
         lastDay = dayKey;
       }
-      result.push({ kind: "message", key: message.id, message });
+      result.push({ kind: "message", key: message.id, message, createdAt });
     });
     return result;
   }, [messages]);
+
+  // remember this chat so it shows in the Messages tab (the server has no list endpoint)
+  const saveToInbox = useChatInbox((s) => s.upsert);
+  useEffect(() => {
+    const last = messages?.[messages.length - 1];
+    if (!myId || !conversationId || !last) return;
+    saveToInbox(myId, {
+      conversationId,
+      receiverId: knownConversationId ? "" : receiverId,
+      name: nameKnown
+        ? (name as string)
+        : contactName === UNKNOWN_CHAT_NAME
+          ? ""
+          : contactName,
+      image: contactImage,
+      context: context || "",
+      lastMessage: last.text,
+      lastAt: toTime(last.createdAt),
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    messages,
+    myId,
+    conversationId,
+    knownConversationId,
+    receiverId,
+    name,
+    contactImage,
+    context,
+    saveToInbox,
+  ]);
+
+  // while this chat is on screen, everything in it counts as read (clears the Chats tab badge)
+  const markSeen = useChatSeen((s) => s.markSeen);
+  useEffect(() => {
+    if (!isFocused || !myId || !conversationId || !messages?.length) return;
+    const last = messages[messages.length - 1];
+    if (!last.pending) markSeen(myId, conversationId, toTime(last.createdAt));
+  }, [isFocused, myId, conversationId, messages, markSeen]);
 
   const scrollToBottom = () => {
     scrollRef.current?.scrollToEnd({ animated: true });
   };
 
-  const scheduleSimulatedReply = () => {
-    if (!SIMULATE_REPLIES) return;
-    const later = (fn: () => void, ms: number) => {
-      timers.current.push(setTimeout(fn, ms));
-    };
-    later(() => updateMyMessagesStatus(conversationId, "delivered"), 600);
-    later(() => setTyping(true), 1400);
-    later(() => {
-      setTyping(false);
-      updateMyMessagesStatus(conversationId, "read");
-      receiveMessage(conversationId, {
-        type: "text",
-        text: SAMPLE_REPLIES[Math.floor(Math.random() * SAMPLE_REPLIES.length)],
-      });
-    }, 3200);
-  };
+  const canSend = draft.trim().length > 0 && !!conversationId;
 
-  const handleSend = () => {
+  const handleSend = async () => {
     const text = draft.trim();
-    if (!text) return;
-    sendMessage(conversationId, { type: "text", text });
+    if (!text || !conversationId) return;
     setDraft("");
-    scheduleSimulatedReply();
-  };
-
-  const pickImage = async (source: "library" | "camera") => {
-    const permission =
-      source === "camera"
-        ? await ImagePicker.requestCameraPermissionsAsync()
-        : await ImagePicker.requestMediaLibraryPermissionsAsync();
-
-    if (!permission.granted) {
+    try {
+      await sendMutation.mutateAsync(text);
+    } catch (e) {
+      // put the words back so nothing is lost, then say what went wrong
+      setDraft((current) => current || text);
       showDialog({
-        variant: "warning",
-        title: "Permission needed",
-        message:
-          source === "camera"
-            ? "Allow camera access in your settings to take photos."
-            : "Allow photo access in your settings to send photos.",
+        variant: "error",
+        title: "Message not sent",
+        message: getErrorMessage(e),
         primaryLabel: "OK",
       });
-      return;
     }
-
-    const result =
-      source === "camera"
-        ? await ImagePicker.launchCameraAsync({ quality: 0.7 })
-        : await ImagePicker.launchImageLibraryAsync({
-            mediaTypes: ["images"],
-            allowsMultipleSelection: true,
-            selectionLimit: 4,
-            quality: 0.7,
-          });
-
-    if (result.canceled) return;
-
-    result.assets.forEach((asset) => {
-      sendMessage(conversationId, { type: "image", uri: asset.uri });
-    });
-    scheduleSimulatedReply();
   };
 
-  // "Photo library" is the main button, "Take photo" the second one,
-  // and the X (or tapping outside) cancels.
-  const handleAttach = () => {
-    showDialog({
-      variant: "info",
-      title: "Send a photo",
-      primaryLabel: "Photo library",
-      // not returned on purpose, so the pop-up closes right away
-      onPrimary: () => {
-        afterDialogCloses(() => pickImage("library"));
-      },
-      secondaryLabel: "Take photo",
-      onSecondary: () => afterDialogCloses(() => pickImage("camera")),
-      showClose: true,
-    });
-  };
+  const renderMessage = (item: Extract<ListItem, { kind: "message" }>) => {
+    const { message, createdAt } = item;
+    const fromMe = !!myId && message.senderId === myId;
 
-  const canSend = draft.trim().length > 0;
-
-  const renderMessage = (message: ChatMessage) => {
-    const rowStyle = [
-      styles.messageRow,
-      message.fromMe ? styles.messageRowMe : styles.messageRowThem,
-    ];
-
-    if (message.type === "location") {
-      return (
-        <View key={message.id} style={rowStyle}>
-          <View style={styles.locationBubble}>
-            <MapPreview />
-            <View style={styles.locationAddressRow}>
-              <Feather name="map-pin" size={13} color={t.red} />
-              <Text style={styles.locationAddressText}>{message.address}</Text>
-            </View>
-            <Text style={styles.bubbleTimeThem}>
-              {formatTime(message.createdAt)}
-            </Text>
+    return (
+      <View
+        key={item.key}
+        style={[
+          styles.messageRow,
+          fromMe ? styles.messageRowMe : styles.messageRowThem,
+        ]}
+      >
+        {!fromMe && (
+          <View style={styles.bubbleAvatar}>
+            <ChatAvatar name={contactName} image={contactImage} size={28} />
           </View>
+        )}
+        <View
+          style={[styles.bubble, fromMe ? styles.bubbleMe : styles.bubbleThem]}
+        >
+          <Text style={[styles.bubbleText, fromMe && styles.bubbleTextMe]}>
+            {message.text}
+          </Text>
+          <View style={styles.bubbleFooter}>
+            <Text style={fromMe ? styles.bubbleTimeMe : styles.bubbleTimeThem}>
+              {formatTime(createdAt)}
+            </Text>
+            {fromMe && (
+              <Feather
+                name={message.pending ? "clock" : "check"}
+                size={12}
+                color="rgba(255,255,255,0.85)"
+                style={styles.readIcon}
+              />
+            )}
+          </View>
+        </View>
+      </View>
+    );
+  };
+
+  const renderBody = () => {
+    if (openingChat || loadingMessages) {
+      return (
+        <View style={styles.centerState}>
+          <ActivityIndicator color={ORANGE} />
         </View>
       );
     }
 
-    const footer = (
-      <View style={styles.bubbleFooter}>
-        <Text
-          style={message.fromMe ? styles.bubbleTimeMe : styles.bubbleTimeThem}
-        >
-          {formatTime(message.createdAt)}
-        </Text>
-        {message.fromMe && (
-          <Feather
-            name="check"
-            size={12}
-            color={tickColor(message.status)}
-            style={styles.readIcon}
-          />
-        )}
-      </View>
-    );
-
-    if (message.type === "image") {
+    if (openingFailed || messagesFailed) {
+      const error = openingFailed
+        ? conversationQuery.error
+        : messagesQuery.error;
+      const retry = () =>
+        openingFailed ? conversationQuery.refetch() : messagesQuery.refetch();
       return (
-        <View key={message.id} style={rowStyle}>
-          <View
-            style={[
-              styles.imageBubble,
-              message.fromMe ? styles.bubbleMe : styles.bubbleThem,
-            ]}
-          >
-            <Image source={{ uri: message.uri }} style={styles.chatImage} />
-            <View style={styles.imageFooter}>{footer}</View>
-          </View>
+        <View style={styles.centerState}>
+          <Feather name="alert-circle" size={26} color={ORANGE} />
+          <Text style={styles.centerText}>
+            {getErrorMessage(error, "We could not load this chat.")}
+          </Text>
+          <Pressable style={styles.retryButton} onPress={retry}>
+            <Text style={styles.retryText}>Try again</Text>
+          </Pressable>
         </View>
       );
     }
 
     return (
-      <View key={message.id} style={rowStyle}>
-        <View
-          style={[
-            styles.bubble,
-            message.fromMe ? styles.bubbleMe : styles.bubbleThem,
-          ]}
-        >
-          <Text style={[styles.bubbleText, message.fromMe && styles.bubbleTextMe]}>{message.text}</Text>
-          {footer}
-        </View>
-      </View>
+      <ScrollView
+        ref={scrollRef}
+        style={styles.messagesScroll}
+        contentContainerStyle={styles.messagesContent}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        onContentSizeChange={scrollToBottom}
+      >
+        {items.length === 0 && (
+          <Text style={styles.emptyText}>
+            No messages yet. Say hello to {contactName} 👋
+          </Text>
+        )}
+
+        {items.map((item) =>
+          item.kind === "day" ? (
+            <Text key={item.key} style={styles.dayDivider}>
+              {item.label}
+            </Text>
+          ) : (
+            renderMessage(item)
+          ),
+        )}
+      </ScrollView>
     );
   };
 
   return (
     <View style={styles.screen}>
-      <StatusBar style={t.statusBar} backgroundColor={t.bgTop} translucent={false} />
+      <StatusBar
+        style={t.statusBar}
+        backgroundColor={t.bgTop}
+        translucent={false}
+      />
       <AuthBackground />
 
       <SafeAreaView style={{ flex: 1 }} edges={["top", "left", "right"]}>
@@ -337,26 +373,23 @@ const ChatThread = () => {
             <Feather name="chevron-left" size={22} color={t.text} />
           </Pressable>
 
+          <ChatAvatar name={contactName} image={contactImage} size={40} />
+
           <View style={styles.headerInfo}>
             <Text style={styles.headerName} numberOfLines={1}>
               {contactName}
             </Text>
-            {typing && <Text style={styles.headerStatus}>typing…</Text>}
           </View>
         </View>
 
         {/* Context card */}
-        {!!contextText && (
+        {!!context && (
           <View style={styles.contextCard}>
-            <View style={styles.contextAvatar}>
-              <Text style={styles.contextAvatarText}>
-                {getInitials(contactName)}
-              </Text>
-            </View>
+            <ChatAvatar name={contactName} image={contactImage} size={40} />
             <View style={styles.contextContent}>
               <View style={styles.contextTitleRow}>
                 <Text style={styles.contextTitle} numberOfLines={1}>
-                  {contextText}
+                  {context}
                 </Text>
                 <Feather name="check-circle" size={13} color={t.blue} />
               </View>
@@ -369,56 +402,20 @@ const ChatThread = () => {
 
         <KeyboardAvoidingView
           style={{ flex: 1 }}
-          behavior={Platform.OS === "ios" ? "padding" : undefined}
-          keyboardVerticalOffset={90}
+          behavior="padding"
+          keyboardVerticalOffset={0}
         >
-          {/* Message list */}
-          <ScrollView
-            ref={scrollRef}
-            style={styles.messagesScroll}
-            contentContainerStyle={styles.messagesContent}
-            showsVerticalScrollIndicator={false}
-            keyboardShouldPersistTaps="handled"
-            onContentSizeChange={scrollToBottom}
-          >
-            {items.length === 0 && !typing && (
-              <Text style={styles.emptyText}>
-                No messages yet. Say hello to {contactName} 👋
-              </Text>
-            )}
-
-            {items.map((item) =>
-              item.kind === "day" ? (
-                <Text key={item.key} style={styles.dayDivider}>
-                  {item.label}
-                </Text>
-              ) : (
-                renderMessage(item.message)
-              ),
-            )}
-
-            {/* Typing indicator */}
-            {typing && (
-              <View style={[styles.messageRow, styles.messageRowThem]}>
-                <View style={styles.typingBubble}>
-                  <View style={styles.typingDot} />
-                  <View style={styles.typingDot} />
-                  <View style={styles.typingDot} />
-                </View>
-              </View>
-            )}
-          </ScrollView>
+          {renderBody()}
 
           {/* Input bar */}
-          <View style={styles.inputBar}>
-            <Pressable
-              style={styles.attachButton}
-              hitSlop={8}
-              onPress={handleAttach}
-            >
-              <Feather name="paperclip" size={20} color={t.muted} />
-            </Pressable>
-
+          <View
+            style={[
+              styles.inputBar,
+              {
+                paddingBottom: keyboardOpen ? 12 : Math.max(insets.bottom, 12),
+              },
+            ]}
+          >
             <View style={styles.inputWrapper}>
               <TextInput
                 style={styles.textInput}
@@ -427,11 +424,9 @@ const ChatThread = () => {
                 selectionColor={ORANGE}
                 value={draft}
                 onChangeText={setDraft}
+                editable={!!conversationId}
                 multiline
               />
-              <Pressable hitSlop={8} onPress={() => pickImage("library")}>
-                <Feather name="image" size={20} color={t.muted} />
-              </Pressable>
             </View>
 
             <Pressable
@@ -454,254 +449,210 @@ export default ChatThread;
 
 const makeStyles = (t: AppTheme) =>
   StyleSheet.create({
-  screen: { flex: 1, backgroundColor: t.bg },
+    screen: { flex: 1, backgroundColor: t.bg },
 
-  header: {
-    flexDirection: "row",
-    alignItems: "center",
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    gap: 12,
-  },
-  backButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    justifyContent: "center",
-    alignItems: "center",
-    backgroundColor: t.card,
-    borderWidth: 1,
-    borderColor: t.cardBorder,
-  },
-  headerInfo: { flex: 1 },
-  headerName: {
-    fontSize: 17,
-    fontFamily: "PlusJakartaSans-Bold",
-    color: t.text,
-  },
-  headerStatus: {
-    fontSize: 12,
-    fontFamily: "PlusJakartaSans-Regular",
-    color: t.green,
-  },
+    header: {
+      flexDirection: "row",
+      alignItems: "center",
+      paddingHorizontal: 16,
+      paddingVertical: 12,
+      gap: 12,
+    },
+    backButton: {
+      width: 40,
+      height: 40,
+      borderRadius: 20,
+      justifyContent: "center",
+      alignItems: "center",
+      backgroundColor: t.card,
+      borderWidth: 1,
+      borderColor: t.cardBorder,
+    },
+    headerInfo: { flex: 1 },
+    headerName: {
+      fontSize: 17,
+      fontFamily: "PlusJakartaSans-Bold",
+      color: t.text,
+    },
 
-  contextCard: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    marginHorizontal: 16,
-    marginBottom: 8,
-    padding: 10,
-    borderRadius: 16,
-    backgroundColor: t.card,
-    borderWidth: 1,
-    borderColor: t.cardBorder,
-  },
-  contextAvatar: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: "rgba(255,133,0,0.2)",
-    borderWidth: 1,
-    borderColor: "rgba(255,133,0,0.4)",
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  contextAvatarText: {
-    fontSize: 14,
-    fontFamily: "PlusJakartaSans-Bold",
-    color: t.accentText,
-  },
-  contextContent: { flex: 1 },
-  contextTitleRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    marginBottom: 2,
-  },
-  contextTitle: {
-    flexShrink: 1,
-    fontSize: 13,
-    fontFamily: "PlusJakartaSans-Bold",
-    color: t.text,
-  },
-  contextSubtitle: {
-    fontSize: 12,
-    fontFamily: "PlusJakartaSans-Regular",
-    color: t.muted,
-  },
+    contextCard: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 10,
+      marginHorizontal: 16,
+      marginBottom: 8,
+      padding: 10,
+      borderRadius: 16,
+      backgroundColor: t.card,
+      borderWidth: 1,
+      borderColor: t.cardBorder,
+    },
+    contextAvatar: {
+      width: 40,
+      height: 40,
+      borderRadius: 20,
+      backgroundColor: "rgba(255,133,0,0.2)",
+      borderWidth: 1,
+      borderColor: "rgba(255,133,0,0.4)",
+      justifyContent: "center",
+      alignItems: "center",
+    },
+    contextAvatarText: {
+      fontSize: 14,
+      fontFamily: "PlusJakartaSans-Bold",
+      color: t.accentText,
+    },
+    contextContent: { flex: 1 },
+    contextTitleRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 5,
+      marginBottom: 2,
+    },
+    contextTitle: {
+      flexShrink: 1,
+      fontSize: 13,
+      fontFamily: "PlusJakartaSans-Bold",
+      color: t.text,
+    },
+    contextSubtitle: {
+      fontSize: 12,
+      fontFamily: "PlusJakartaSans-Regular",
+      color: t.muted,
+    },
 
-  messagesScroll: { flex: 1 },
-  messagesContent: {
-    paddingHorizontal: 16,
-    paddingTop: 16,
-    paddingBottom: 16,
-    gap: 12,
-  },
-  emptyText: {
-    alignSelf: "center",
-    marginTop: 40,
-    fontSize: 13,
-    fontFamily: "PlusJakartaSans-Regular",
-    color: t.muted,
-    textAlign: "center",
-  },
-  dayDivider: {
-    alignSelf: "center",
-    fontSize: 12,
-    fontFamily: "PlusJakartaSans-Medium",
-    color: t.w(0.45),
-    marginBottom: 4,
-  },
-  messageRow: { flexDirection: "row" },
-  messageRowMe: { justifyContent: "flex-end" },
-  messageRowThem: { justifyContent: "flex-start" },
+    centerState: {
+      flex: 1,
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 12,
+      paddingHorizontal: 32,
+    },
+    centerText: {
+      fontSize: 13,
+      fontFamily: "PlusJakartaSans-Regular",
+      color: t.muted,
+      textAlign: "center",
+    },
+    retryButton: {
+      paddingHorizontal: 20,
+      paddingVertical: 10,
+      borderRadius: 20,
+      backgroundColor: ORANGE,
+    },
+    retryText: {
+      fontSize: 13,
+      fontFamily: "PlusJakartaSans-Bold",
+      color: "#FFFFFF",
+    },
 
-  bubble: {
-    maxWidth: "78%",
-    borderRadius: 18,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-  },
-  bubbleThem: {
-    backgroundColor: t.card,
-    borderWidth: 1,
-    borderColor: t.cardBorder,
-    borderBottomLeftRadius: 4,
-  },
-  bubbleMe: {
-    backgroundColor: ORANGE,
-    borderBottomRightRadius: 4,
-  },
-  bubbleText: {
-    fontSize: 14,
-    fontFamily: "PlusJakartaSans-Regular",
-    color: t.text,
-    lineHeight: 20,
-  },
-  bubbleTextMe: { color: "#FFFFFF" },
-  bubbleFooter: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "flex-end",
-    gap: 4,
-    marginTop: 4,
-  },
-  bubbleTimeThem: {
-    fontSize: 10,
-    fontFamily: "PlusJakartaSans-Regular",
-    color: t.w(0.5),
-  },
-  bubbleTimeMe: {
-    fontSize: 10,
-    fontFamily: "PlusJakartaSans-Regular",
-    color: "#FFFFFF",
-  },
-  readIcon: { marginLeft: -2 },
+    messagesScroll: { flex: 1 },
+    messagesContent: {
+      paddingHorizontal: 16,
+      paddingTop: 16,
+      paddingBottom: 16,
+      gap: 12,
+    },
+    emptyText: {
+      alignSelf: "center",
+      marginTop: 40,
+      fontSize: 13,
+      fontFamily: "PlusJakartaSans-Regular",
+      color: t.muted,
+      textAlign: "center",
+    },
+    dayDivider: {
+      alignSelf: "center",
+      fontSize: 12,
+      fontFamily: "PlusJakartaSans-Medium",
+      color: t.w(0.45),
+      marginBottom: 4,
+    },
+    messageRow: { flexDirection: "row", alignItems: "flex-end" },
+    bubbleAvatar: { marginRight: 8, marginBottom: 2 },
+    messageRowMe: { justifyContent: "flex-end" },
+    messageRowThem: { justifyContent: "flex-start" },
 
-  imageBubble: {
-    maxWidth: "78%",
-    borderRadius: 18,
-    padding: 4,
-    overflow: "hidden",
-  },
-  chatImage: {
-    width: 220,
-    height: 220,
-    borderRadius: 14,
-    backgroundColor: t.w(0.08),
-  },
-  imageFooter: { paddingHorizontal: 8, paddingBottom: 4 },
+    bubble: {
+      maxWidth: "78%",
+      borderRadius: 18,
+      paddingHorizontal: 14,
+      paddingVertical: 10,
+    },
+    bubbleThem: {
+      backgroundColor: t.card,
+      borderWidth: 1,
+      borderColor: t.cardBorder,
+      borderBottomLeftRadius: 4,
+    },
+    bubbleMe: {
+      backgroundColor: ORANGE,
+      borderBottomRightRadius: 4,
+    },
+    bubbleText: {
+      fontSize: 14,
+      fontFamily: "PlusJakartaSans-Regular",
+      color: t.text,
+      lineHeight: 20,
+    },
+    bubbleTextMe: { color: "#FFFFFF" },
+    bubbleFooter: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "flex-end",
+      gap: 4,
+      marginTop: 4,
+    },
+    bubbleTimeThem: {
+      fontSize: 10,
+      fontFamily: "PlusJakartaSans-Regular",
+      color: t.w(0.5),
+    },
+    bubbleTimeMe: {
+      fontSize: 10,
+      fontFamily: "PlusJakartaSans-Regular",
+      color: "#FFFFFF",
+    },
+    readIcon: { marginLeft: -2 },
 
-  locationBubble: {
-    maxWidth: "78%",
-    backgroundColor: t.card,
-    borderWidth: 1,
-    borderColor: t.cardBorder,
-    borderRadius: 18,
-    borderBottomLeftRadius: 4,
-    padding: 10,
-    gap: 8,
-  },
-  mapWrapper: {
-    position: "relative",
-    height: 90,
-    borderRadius: 12,
-    backgroundColor: t.w(0.06),
-    overflow: "hidden",
-    justifyContent: "center",
-  },
-  mapPin: { position: "absolute", left: 122, top: 24 },
-  locationAddressRow: { flexDirection: "row", alignItems: "center", gap: 4 },
-  locationAddressText: {
-    fontSize: 13,
-    fontFamily: "PlusJakartaSans-SemiBold",
-    color: t.text,
-  },
-
-  typingBubble: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    backgroundColor: t.card,
-    borderWidth: 1,
-    borderColor: t.cardBorder,
-    borderRadius: 18,
-    borderBottomLeftRadius: 4,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-  },
-  typingDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: t.w(0.55),
-  },
-
-  inputBar: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    backgroundColor: t.bgA(0.85),
-    borderTopWidth: 1,
-    borderTopColor: t.w(0.08),
-  },
-  attachButton: {
-    width: 36,
-    height: 36,
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  inputWrapper: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    backgroundColor: t.card,
-    borderWidth: 1,
-    borderColor: t.cardBorder,
-    borderRadius: 24,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    maxHeight: 100,
-  },
-  textInput: {
-    flex: 1,
-    fontSize: 14,
-    fontFamily: "PlusJakartaSans-Regular",
-    color: t.text,
-    padding: 0,
-    maxHeight: 80,
-  },
-  sendButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: ORANGE,
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  sendButtonDisabled: { opacity: 0.45 },
-});
+    inputBar: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 10,
+      paddingHorizontal: 16,
+      paddingVertical: 12,
+      backgroundColor: t.bgA(0.85),
+      borderTopWidth: 1,
+      borderTopColor: t.w(0.08),
+    },
+    inputWrapper: {
+      flex: 1,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
+      backgroundColor: t.card,
+      borderWidth: 1,
+      borderColor: t.cardBorder,
+      borderRadius: 24,
+      paddingHorizontal: 16,
+      paddingVertical: 10,
+      maxHeight: 100,
+    },
+    textInput: {
+      flex: 1,
+      fontSize: 14,
+      fontFamily: "PlusJakartaSans-Regular",
+      color: t.text,
+      padding: 0,
+      maxHeight: 80,
+    },
+    sendButton: {
+      width: 40,
+      height: 40,
+      borderRadius: 20,
+      backgroundColor: ORANGE,
+      justifyContent: "center",
+      alignItems: "center",
+    },
+    sendButtonDisabled: { opacity: 0.45 },
+  });

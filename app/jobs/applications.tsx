@@ -1,9 +1,9 @@
+import type { AppTheme } from "@/constants/app-theme";
+import { useTheme, useThemedStyles } from "@/hooks/use-app-theme";
 import { Feather } from "@expo/vector-icons";
 import { Href, router } from "expo-router";
 import { StatusBar } from "expo-status-bar";
-import React from "react";
 import {
-  Linking,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -17,8 +17,7 @@ import { useAppDialog } from "../../components/ui/app-dialog";
 import { getErrorMessage } from "../../lib/api/client";
 import { useMyApplications } from "../../lib/api/queries/job";
 import type { MyApplication } from "../../lib/api/types";
-import { useTheme, useThemedStyles } from "@/hooks/use-app-theme";
-import type { AppTheme } from "@/constants/app-theme";
+import { openDocument } from "../../lib/open-document";
 
 const formatDate = (iso: string) => {
   const d = new Date(iso);
@@ -46,23 +45,23 @@ export default function MyApplications() {
       case "paused":
         return { label: "Paused", bg: t.amberSoft, color: t.amber };
       case "filled":
-        return { label: "Filled", bg: t.w(0.10), color: t.muted };
+        return { label: "Filled", bg: t.w(0.1), color: t.muted };
       case "closed":
-        return { label: "Closed", bg: t.w(0.10), color: t.muted };
+        return { label: "Closed", bg: t.w(0.1), color: t.muted };
       case "archived":
-        return { label: "Archived", bg: t.w(0.10), color: t.muted };
+        return { label: "Archived", bg: t.w(0.1), color: t.muted };
       default:
         return null;
     }
   };
 
-  // opens the uploaded CV or cover letter in the phone's browser
+  // opens the uploaded CV or cover letter inside the app
   const openFile = (url: string, what: string) =>
-    Linking.openURL(url).catch(() =>
+    openDocument(url).catch((e) =>
       showDialog({
         variant: "error",
         title: `Could not open ${what}`,
-        message: "Please try again.",
+        message: e instanceof Error ? e.message : "Please try again.",
         primaryLabel: "OK",
       }),
     );
@@ -93,8 +92,12 @@ export default function MyApplications() {
             )}
             <View style={styles.badgeRow}>
               {badge && (
-                <View style={[styles.statusBadge, { backgroundColor: badge.bg }]}>
-                  <Text style={[styles.statusBadgeText, { color: badge.color }]}>
+                <View
+                  style={[styles.statusBadge, { backgroundColor: badge.bg }]}
+                >
+                  <Text
+                    style={[styles.statusBadgeText, { color: badge.color }]}
+                  >
                     {badge.label}
                   </Text>
                 </View>
@@ -137,7 +140,11 @@ export default function MyApplications() {
 
   return (
     <View style={styles.container}>
-      <StatusBar style={t.statusBar} backgroundColor={t.bgTop} translucent={false} />
+      <StatusBar
+        style={t.statusBar}
+        backgroundColor={t.bgTop}
+        translucent={false}
+      />
       <AuthBackground />
       <SafeAreaView style={{ flex: 1 }} edges={["top", "left", "right"]}>
         {/* Header */}
@@ -174,7 +181,9 @@ export default function MyApplications() {
 
           {q.isLoading ? (
             <View style={styles.emptyState}>
-              <Text style={styles.emptySubtitle}>Loading your applications…</Text>
+              <Text style={styles.emptySubtitle}>
+                Loading your applications…
+              </Text>
             </View>
           ) : applications.length === 0 && !q.isError ? (
             <View style={styles.emptyState}>

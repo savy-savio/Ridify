@@ -1,16 +1,18 @@
+import { useTheme } from "@/hooks/use-app-theme";
 import { Feather } from "@expo/vector-icons";
 import { Tabs } from "expo-router";
+import { useEffect } from "react";
 import { Platform, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AUTH } from "../../components/auth/auth-ui";
-import { useEffect } from "react";
+import { chatTabBadge, useChatUnread } from "../../lib/use-chat-unread";
 import { useRole } from "../context/rolecontext";
-import { useTheme } from "@/hooks/use-app-theme";
 
 const ICONS: Record<string, keyof typeof Feather.glyphMap> = {
   home: "grid",
   jobs: "briefcase",
   homes: "home",
+  saved: "heart",
   chats: "message-circle",
   profile: "user",
 };
@@ -32,6 +34,7 @@ const TabIcon = ({
 
 export default function EmployerDashboardLayout() {
   const { theme: t } = useTheme();
+  const { total: unreadChats } = useChatUnread(); // new messages waiting
   const insets = useSafeAreaInsets();
   const { role, setRole } = useRole();
 
@@ -80,26 +83,18 @@ export default function EmployerDashboardLayout() {
         }}
       />
       <Tabs.Screen
-        name="jobs"
+        name="saved"
         options={{
-          title: "Jobs",
+          title: "Saved",
           tabBarIcon: ({ color, focused }) => (
-            <TabIcon name={ICONS.jobs} color={color} focused={focused} />
-          ),
-        }}
-      />
-      <Tabs.Screen
-        name="homes"
-        options={{
-          title: "Homes",
-          tabBarIcon: ({ color, focused }) => (
-            <TabIcon name={ICONS.homes} color={color} focused={focused} />
+            <TabIcon name={ICONS.saved} color={color} focused={focused} />
           ),
         }}
       />
       <Tabs.Screen
         name="chats"
         options={{
+          ...chatTabBadge(unreadChats),
           title: "Chats",
           tabBarIcon: ({ color, focused }) => (
             <TabIcon name={ICONS.chats} color={color} focused={focused} />
@@ -115,8 +110,11 @@ export default function EmployerDashboardLayout() {
           ),
         }}
       />
-      {/* Not a tab: reached from the dashboard ("Saved homes") */}
-      <Tabs.Screen name="saved" options={{ href: null }} />
+      {/* Not tabs: still opened from the dashboard (My jobs, Homes) */}
+      <Tabs.Screen name="jobs" options={{ href: null }} />
+      <Tabs.Screen name="homes" options={{ href: null }} />
+      <Tabs.Screen name="artisans" options={{ href: null }} />
+      <Tabs.Screen name="rentals" options={{ href: null }} />
     </Tabs>
   );
 }

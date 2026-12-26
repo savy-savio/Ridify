@@ -1,6 +1,9 @@
+import type { AppTheme } from "@/constants/app-theme";
+import { useThemedStyles } from "@/hooks/use-app-theme";
 import { router, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
+import AppleSignInButton from "../../components/auth/apple-sign-in-button";
 import {
   AuthFooter,
   AuthScreen,
@@ -11,21 +14,22 @@ import {
   OrDivider,
   PrimaryButton,
 } from "../../components/auth/auth-ui";
-import AppleSignInButton from "../../components/auth/apple-sign-in-button";
-import { getErrorMessage } from "../../lib/api/client";
-import { normalizeIdentifier } from "../../lib/format";
-import { roleFromServer } from "../../lib/api/values";
-import { getPostLoginDestination } from "../../lib/post-login-route";
-import { useLoginMutation } from "../../lib/api/mutations/auth";
 import { useGoogleSignIn } from "../../hooks/use-google-sign-in";
+import { getErrorMessage, isApiError } from "../../lib/api/client";
+import { useLoginMutation } from "../../lib/api/mutations/auth";
+import { roleFromServer } from "../../lib/api/values";
+import { normalizeIdentifier } from "../../lib/format";
+import { getPostLoginDestination } from "../../lib/post-login-route";
 import { useOnboardingStore } from "../../store/onboarding-store";
 import { useUserStore } from "../../store/user-store";
 import { useRole } from "../context/rolecontext";
-import { useThemedStyles } from '@/hooks/use-app-theme'
-import type { AppTheme } from '@/constants/app-theme'
+
+/** The server refused the login because the email was never verified */
+const isUnverifiedError = (e: unknown) =>
+  isApiError(e) && /verif|otp/i.test(e.message ?? "");
 
 const SignIn = () => {
-  const styles = useThemedStyles(makeStyles)
+  const styles = useThemedStyles(makeStyles);
   // after email verification the email is passed in so the user doesn't retype it
   const { email: prefillEmail } = useLocalSearchParams<{ email?: string }>();
   const loginMutation = useLoginMutation();
@@ -57,6 +61,23 @@ const SignIn = () => {
       setRole(role);
       router.replace(href);
     } catch (e) {
+      // The account exists but its email was never verified: send them to the OTP
+      // screen (a fresh code is emailed there) instead of showing an error.
+      if (isUnverifiedError(e)) {
+        const email = identifier.trim();
+        if (email.includes("@")) {
+          router.push({
+            pathname: "/verify",
+            params: { email: email.toLowerCase(), resend: "1" },
+          });
+          return;
+        }
+        // signed in with a phone number: the code goes to their email, which we don't know
+        setError(
+          "Your email isn’t verified yet. Sign in with your email address to verify it.",
+        );
+        return;
+      }
       setError(getErrorMessage(e));
     }
   };
@@ -116,7 +137,7 @@ const SignIn = () => {
       <OrDivider />
 
       <GlassButton
-        label="Continue with Google"
+        label={google.loading ? "Connecting…" : "Continue with Google"}
         icon={<GoogleIcon />}
         onPress={google.signIn}
       />
@@ -130,12 +151,12 @@ export default SignIn;
 
 const makeStyles = (t: AppTheme) =>
   StyleSheet.create({
-  fields: { marginTop: 28, gap: 14 },
-  forgot: { marginTop: 22, alignSelf: "flex-start" },
-  forgotText: {
-    color: t.accentText,
-    fontFamily: "PlusJakartaSans-Medium",
-    fontSize: 15,
-  },
-  button: { marginTop: 24 },
-});
+    fields: { marginTop: 28, gap: 14 },
+    forgot: { marginTop: 22, alignSelf: "flex-start" },
+    forgotText: {
+      color: t.accentText,
+      fontFamily: "PlusJakartaSans-Medium",
+      fontSize: 15,
+    },
+    button: { marginTop: 24 },
+  });

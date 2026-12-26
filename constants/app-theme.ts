@@ -142,11 +142,11 @@ export const lightTheme: AppTheme = {
   isDark: false,
   statusBar: 'dark',
 
-  bg: '#F7F8FA',
+  bg: '#FFFFFF',
   bgTop: '#FFFFFF',
-  bgBottom: '#EEF1F6',
-  glowBlue: '#9FB0D8',
-  glowOpacity: 0.012,
+  bgBottom: '#FFFFFF',
+  glowBlue: '#FFFFFF',
+  glowOpacity: 0,
 
   card: '#FFFFFF',
   cardBorder: '#E5E7EB',

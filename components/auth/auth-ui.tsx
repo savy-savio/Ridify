@@ -107,7 +107,7 @@ export const AuthBackground = () => {
       locations={[0, 0.45, 1]}
       style={StyleSheet.absoluteFill}
     />
-    <Glow size={420} color={AUTH.orange} style={{ top: -120, right: -170 }} opacity={th.isDark ? 0.018 : 0.03} />
+    <Glow size={420} color={AUTH.orange} style={{ top: -120, right: -170 }} opacity={th.isDark ? 0.018 : 0} />
       <Glow size={380} color={th.glowBlue} style={{ top: 330, left: -210 }} opacity={th.glowOpacity} />
   </View>
 )

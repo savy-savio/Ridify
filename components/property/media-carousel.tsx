@@ -1,28 +1,35 @@
-import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  FlatList,
-  Modal,
-  Pressable,
-  ScrollView,
-  StatusBar as RNStatusBar,
-  StyleSheet,
-  Text,
-  View,
-  useWindowDimensions,
-} from "react-native";
+import { useTheme } from "@/hooks/use-app-theme";
+import { Feather } from "@expo/vector-icons";
+import { useIsFocused } from "@react-navigation/native";
+import { Image } from "expo-image";
+import { LinearGradient } from "expo-linear-gradient";
+import { useVideoPlayer, VideoView } from "expo-video";
+import React, {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type {
   ListRenderItem,
   NativeScrollEvent,
   NativeSyntheticEvent,
 } from "react-native";
-import { Image } from "expo-image";
-import { useVideoPlayer, VideoView } from "expo-video";
-import { useIsFocused } from "@react-navigation/native";
+import {
+  FlatList,
+  Modal,
+  Pressable,
+  StatusBar as RNStatusBar,
+  ScrollView,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { LinearGradient } from "expo-linear-gradient";
-import { Feather } from "@expo/vector-icons";
 import { AUTH } from "../auth/auth-ui";
-import { useTheme } from "@/hooks/use-app-theme";
 
 /** Photos first, then the videos, all in one swipeable list */
 interface Slide {
@@ -38,12 +45,24 @@ interface Props {
   fullscreen?: boolean;
   /** Distance of the expand button from the right edge. Raise it when other buttons sit there. Default: 20 */
   expandRight?: number;
+  /** Distance of the expand button from the top. Default: just under the status bar (for full-bleed headers) */
+  expandTop?: number;
+  /** Width of the carousel. Default: the screen width. Pass it when the carousel sits inside padding. */
+  width?: number;
+  /** The soft fade into the page colour along the bottom. Turn it off when the photo sits in a card. Default: true */
+  fade?: boolean;
 }
+
+/** Keeps only real links ("https://...", "file://..."). An empty text would crash the video player. */
+const usable = (list?: (string | null | undefined)[]) =>
+  (Array.isArray(list) ? list : [])
+    .map((u) => (typeof u === "string" ? u.trim() : ""))
+    .filter((u) => /^[a-z][a-z0-9+.-]*:\/\//i.test(u));
 
 const buildSlides = (images: string[], videos: string[]): Slide[] => {
   const list: Slide[] = [];
-  images.forEach((uri) => list.push({ type: "image", uri }));
-  videos.forEach((uri) => list.push({ type: "video", uri }));
+  usable(images).forEach((uri) => list.push({ type: "image", uri }));
+  usable(videos).forEach((uri) => list.push({ type: "video", uri }));
   return list;
 };
 
@@ -58,7 +77,13 @@ interface ImageSlideProps {
   onPress?: () => void;
 }
 
-function ImageSlideBase({ uri, width, height, background, onPress }: ImageSlideProps) {
+function ImageSlideBase({
+  uri,
+  width,
+  height,
+  background,
+  onPress,
+}: ImageSlideProps) {
   const image = (
     <Image
       source={{ uri }}
@@ -85,7 +110,13 @@ interface VideoSlideProps {
   onPress?: () => void;
 }
 
-function VideoSlideBase({ uri, width, height, active, onPress }: VideoSlideProps) {
+function VideoSlideBase({
+  uri,
+  width,
+  height,
+  active,
+  onPress,
+}: VideoSlideProps) {
   const [muted, setMuted] = useState(true);
 
   const player = useVideoPlayer(uri, (p) => {
@@ -111,9 +142,19 @@ function VideoSlideBase({ uri, width, height, active, onPress }: VideoSlideProps
         contentFit="cover"
         nativeControls={false}
       />
-      {!!onPress && <Pressable style={StyleSheet.absoluteFill} onPress={onPress} />}
-      <Pressable style={styles.muteButton} hitSlop={10} onPress={() => setMuted((m) => !m)}>
-        <Feather name={muted ? "volume-x" : "volume-2"} size={16} color="#FFFFFF" />
+      {!!onPress && (
+        <Pressable style={StyleSheet.absoluteFill} onPress={onPress} />
+      )}
+      <Pressable
+        style={styles.muteButton}
+        hitSlop={10}
+        onPress={() => setMuted((m) => !m)}
+      >
+        <Feather
+          name={muted ? "volume-x" : "volume-2"}
+          size={16}
+          color="#FFFFFF"
+        />
       </Pressable>
     </View>
   );
@@ -124,11 +165,24 @@ export const VideoSlide = memo(VideoSlideBase);
 /* ------------------------------------------------------------------ */
 /* Full screen: one photo (pinch to zoom on iPhone)                    */
 /* ------------------------------------------------------------------ */
-function FullscreenImage({ uri, width, height }: { uri: string; width: number; height: number }) {
+function FullscreenImage({
+  uri,
+  width,
+  height,
+}: {
+  uri: string;
+  width: number;
+  height: number;
+}) {
   return (
     <ScrollView
       style={{ width, height }}
-      contentContainerStyle={{ width, height, alignItems: "center", justifyContent: "center" }}
+      contentContainerStyle={{
+        width,
+        height,
+        alignItems: "center",
+        justifyContent: "center",
+      }}
       maximumZoomScale={4}
       minimumZoomScale={1}
       bouncesZoom
@@ -193,7 +247,12 @@ interface ViewerProps {
   onClose: (lastIndex: number) => void;
 }
 
-function FullscreenViewer({ visible, slides, startIndex, onClose }: ViewerProps) {
+function FullscreenViewer({
+  visible,
+  slides,
+  startIndex,
+  onClose,
+}: ViewerProps) {
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const [index, setIndex] = useState(startIndex);
@@ -215,7 +274,14 @@ function FullscreenViewer({ visible, slides, startIndex, onClose }: ViewerProps)
     if (Math.abs(i - index) > 1) {
       return <View style={{ width, height, backgroundColor: "#000000" }} />;
     }
-    return <FullscreenVideo uri={item.uri} width={width} height={height} active={i === index} />;
+    return (
+      <FullscreenVideo
+        uri={item.uri}
+        width={width}
+        height={height}
+        active={i === index}
+      />
+    );
   };
 
   return (
@@ -239,10 +305,17 @@ function FullscreenViewer({ visible, slides, startIndex, onClose }: ViewerProps)
           pagingEnabled
           showsHorizontalScrollIndicator={false}
           removeClippedSubviews={false}
-          initialScrollIndex={Math.min(startIndex, Math.max(slides.length - 1, 0))}
+          initialScrollIndex={Math.min(
+            startIndex,
+            Math.max(slides.length - 1, 0),
+          )}
           initialNumToRender={3}
           windowSize={5}
-          getItemLayout={(_d, i) => ({ length: width, offset: width * i, index: i })}
+          getItemLayout={(_d, i) => ({
+            length: width,
+            offset: width * i,
+            index: i,
+          })}
           onMomentumScrollEnd={onScrollEnd}
         />
 
@@ -259,7 +332,10 @@ function FullscreenViewer({ visible, slides, startIndex, onClose }: ViewerProps)
 
         {/* 2 / 6 */}
         {slides.length > 1 && (
-          <View style={[styles.counter, { top: insets.top + 14 }]} pointerEvents="none">
+          <View
+            style={[styles.counter, { top: insets.top + 14 }]}
+            pointerEvents="none"
+          >
             <Text style={styles.counterText}>
               {index + 1} / {slides.length}
             </Text>
@@ -279,9 +355,13 @@ export function PropertyMediaCarousel({
   height,
   fullscreen = false,
   expandRight = 20,
+  expandTop,
+  width: widthProp,
+  fade = true,
 }: Props): React.JSX.Element {
   const { theme: t } = useTheme();
-  const { width } = useWindowDimensions();
+  const { width: screenWidth } = useWindowDimensions();
+  const width = widthProp ?? screenWidth;
   const insets = useSafeAreaInsets();
   const focused = useIsFocused(); // pause the video when another screen is on top
   const [index, setIndex] = useState(0);
@@ -289,10 +369,13 @@ export function PropertyMediaCarousel({
   const listRef = useRef<FlatList<Slide>>(null);
 
   // the lists are rebuilt on every render of the screen, so compare by content
-  const imagesKey = images.join("|");
-  const videosKey = videos.join("|");
+  const imagesKey = (images ?? []).join("|");
+  const videosKey = (videos ?? []).join("|");
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const slides = useMemo(() => buildSlides(images, videos), [imagesKey, videosKey]);
+  const slides = useMemo(
+    () => buildSlides(images, videos),
+    [imagesKey, videosKey],
+  );
 
   const onScrollEnd = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
     setIndex(Math.round(e.nativeEvent.contentOffset.x / width));
@@ -337,7 +420,16 @@ export function PropertyMediaCarousel({
         />
       );
     },
-    [width, height, index, focused, viewerOpen, fullscreen, openViewer, t.bgBottom],
+    [
+      width,
+      height,
+      index,
+      focused,
+      viewerOpen,
+      fullscreen,
+      openViewer,
+      t.bgBottom,
+    ],
   );
 
   return (
@@ -356,7 +448,11 @@ export function PropertyMediaCarousel({
           removeClippedSubviews={false}
           initialNumToRender={3}
           windowSize={5}
-          getItemLayout={(_data, i) => ({ length: width, offset: width * i, index: i })}
+          getItemLayout={(_data, i) => ({
+            length: width,
+            offset: width * i,
+            index: i,
+          })}
           onMomentumScrollEnd={onScrollEnd}
           extraData={renderItem}
         />
@@ -374,12 +470,14 @@ export function PropertyMediaCarousel({
         </View>
       )}
 
-      <LinearGradient
-        colors={[t.bgA(0), t.bgA(0.85), t.bg]}
-        locations={[0, 0.7, 1]}
-        style={styles.fade}
-        pointerEvents="none"
-      />
+      {fade && (
+        <LinearGradient
+          colors={[t.bgA(0), t.bgA(0.85), t.bg]}
+          locations={[0, 0.7, 1]}
+          style={styles.fade}
+          pointerEvents="none"
+        />
+      )}
 
       {slides.length > 1 && (
         <View style={styles.dots} pointerEvents="none">
@@ -388,7 +486,7 @@ export function PropertyMediaCarousel({
               key={`${s.type}-${i}`}
               style={[
                 styles.dot,
-                { backgroundColor: t.w(0.4) },
+                { backgroundColor: fade ? t.w(0.4) : "rgba(255,255,255,0.6)" },
                 i === index && styles.dotActive,
               ]}
             />
@@ -399,7 +497,10 @@ export function PropertyMediaCarousel({
       {/* Expand button (top right, level with the back button) */}
       {fullscreen && slides.length > 0 && (
         <Pressable
-          style={[styles.expandButton, { top: insets.top + 8, right: expandRight }]}
+          style={[
+            styles.expandButton,
+            { top: expandTop ?? insets.top + 8, right: expandRight },
+          ]}
           hitSlop={10}
           onPress={openViewer}
           accessibilityRole="button"
@@ -475,5 +576,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 5,
   },
-  counterText: { fontSize: 12.5, fontFamily: "PlusJakartaSans-SemiBold", color: "#FFFFFF" },
+  counterText: {
+    fontSize: 12.5,
+    fontFamily: "PlusJakartaSans-SemiBold",
+    color: "#FFFFFF",
+  },
 });

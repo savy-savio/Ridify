@@ -1,7 +1,10 @@
+import type { AppTheme } from "@/constants/app-theme";
+import { useThemedStyles } from "@/hooks/use-app-theme";
 import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
-import { AuthScreen,
+import {
+  AuthScreen,
   CountdownBadge,
   FormError,
   maskEmail,
@@ -15,15 +18,18 @@ import {
   useResendOtpMutation,
   useVerifyOtpMutation,
 } from "../../lib/api/mutations/auth";
-import { useThemedStyles } from '@/hooks/use-app-theme'
-import type { AppTheme } from '@/constants/app-theme'
 
 const CODE_LENGTH = 6;
 const RESEND_SECONDS = 42;
 
 const VerifyEmail = () => {
-  const styles = useThemedStyles(makeStyles)
-  const { email } = useLocalSearchParams<{ email?: string }>();
+  const styles = useThemedStyles(makeStyles);
+  // resend="1": they came from the sign-in screen with an unverified email,
+  // so email them a fresh code straight away
+  const { email, resend } = useLocalSearchParams<{
+    email?: string;
+    resend?: string;
+  }>();
   const verifyMutation = useVerifyOtpMutation();
   const resendMutation = useResendOtpMutation();
   const verifying = verifyMutation.isPending;
@@ -34,6 +40,16 @@ const VerifyEmail = () => {
   const [secondsLeft, setSecondsLeft] = useState(RESEND_SECONDS);
   const [error, setError] = useState("");
   const otpRef = useRef<OtpBoxesHandle>(null);
+
+  const sentOnArrival = useRef(false);
+  useEffect(() => {
+    if (resend !== "1" || !email || sentOnArrival.current) return;
+    sentOnArrival.current = true;
+    resendMutation
+      .mutateAsync({ email })
+      .catch((e) => setError(getErrorMessage(e)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     if (secondsLeft <= 0) return;
@@ -140,22 +156,22 @@ export default VerifyEmail;
 
 const makeStyles = (t: AppTheme) =>
   StyleSheet.create({
-  otp: { marginTop: 24 },
-  button: { marginTop: 20 },
-  resendRow: {
-    marginTop: 26,
-    textAlign: "center",
-    color: t.w(0.8),
-    fontFamily: "PlusJakartaSans-Regular",
-    fontSize: 15,
-  },
-  resendLink: {
-    color: t.accentText,
-    fontFamily: "PlusJakartaSans-SemiBold",
-    textDecorationLine: "underline",
-  },
-  resendWaiting: {
-    color: t.w(0.35),
-    textDecorationLine: "none",
-  },
-});
+    otp: { marginTop: 24 },
+    button: { marginTop: 20 },
+    resendRow: {
+      marginTop: 26,
+      textAlign: "center",
+      color: t.w(0.8),
+      fontFamily: "PlusJakartaSans-Regular",
+      fontSize: 15,
+    },
+    resendLink: {
+      color: t.accentText,
+      fontFamily: "PlusJakartaSans-SemiBold",
+      textDecorationLine: "underline",
+    },
+    resendWaiting: {
+      color: t.w(0.35),
+      textDecorationLine: "none",
+    },
+  });

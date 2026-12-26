@@ -1,11 +1,12 @@
+import { useTheme } from "@/hooks/use-app-theme";
 import { Feather } from "@expo/vector-icons";
 import { Tabs } from "expo-router";
 import { useEffect } from "react";
 import { Platform, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AUTH } from "../../components/auth/auth-ui";
+import { chatTabBadge, useChatUnread } from "../../lib/use-chat-unread";
 import { useRole } from "../context/rolecontext";
-import { useTheme } from "@/hooks/use-app-theme";
 
 const ICONS: Record<string, keyof typeof Feather.glyphMap> = {
   home: "home",
@@ -33,6 +34,7 @@ const TabIcon = ({
 
 export default function JobSeekerDashboardLayout() {
   const { theme: t } = useTheme();
+  const { total: unreadChats } = useChatUnread(); // new messages waiting
   const insets = useSafeAreaInsets();
   const { role, setRole } = useRole();
 
@@ -50,6 +52,7 @@ export default function JobSeekerDashboardLayout() {
       name={name}
       options={{
         title,
+        ...(name === "chats" ? chatTabBadge(unreadChats) : {}),
         tabBarIcon: ({ color, focused }) => (
           <TabIcon name={ICONS[name]} color={color} focused={focused} />
         ),
@@ -83,10 +86,13 @@ export default function JobSeekerDashboardLayout() {
       }}
     >
       {tab("jobs", "Jobs")}
-      {tab("homes", "Homes")}
       {tab("saved", "Saved")}
       {tab("chats", "Chats")}
       {tab("profile", "Profile")}
+
+      {/* Not tabs: opened from the Homes / Rentals adverts and tiles on the Jobs screen */}
+      <Tabs.Screen name="homes" options={{ href: null }} />
+      <Tabs.Screen name="rentals" options={{ href: null }} />
     </Tabs>
   );
 }

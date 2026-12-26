@@ -1,13 +1,14 @@
+import { useTheme } from "@/hooks/use-app-theme";
 import { Feather } from "@expo/vector-icons";
 import { Tabs } from "expo-router";
 import { Platform, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AUTH } from "../../components/auth/auth-ui";
-import { useTheme } from '@/hooks/use-app-theme'
+import { chatTabBadge, useChatUnread } from "../../lib/use-chat-unread";
 
 const ICONS: Record<string, keyof typeof Feather.glyphMap> = {
   home: "grid",
-  listings: "home",
+  saved: "heart",
   chats: "message-circle",
   profile: "user",
 };
@@ -28,7 +29,8 @@ const TabIcon = ({
 );
 
 export default function LandlordDashboardLayout() {
-  const { theme: t } = useTheme()
+  const { theme: t } = useTheme();
+  const { total: unreadChats } = useChatUnread(); // new messages waiting
   const insets = useSafeAreaInsets();
 
   // same sizing as the tab bar normal users have
@@ -70,17 +72,18 @@ export default function LandlordDashboardLayout() {
         }}
       />
       <Tabs.Screen
-        name="listings"
+        name="saved"
         options={{
-          title: "Listings",
+          title: "Saved",
           tabBarIcon: ({ color, focused }) => (
-            <TabIcon name={ICONS.listings} color={color} focused={focused} />
+            <TabIcon name={ICONS.saved} color={color} focused={focused} />
           ),
         }}
       />
       <Tabs.Screen
         name="chats"
         options={{
+          ...chatTabBadge(unreadChats),
           title: "Chats",
           tabBarIcon: ({ color, focused }) => (
             <TabIcon name={ICONS.chats} color={color} focused={focused} />
@@ -103,7 +106,9 @@ export default function LandlordDashboardLayout() {
         options={{ href: null, tabBarStyle: { display: "none" } }}
       />
       <Tabs.Screen name="calendarmodal" options={{ href: null }} />
+      <Tabs.Screen name="listings" options={{ href: null }} />
       <Tabs.Screen name="propertyservice" options={{ href: null }} />
+      <Tabs.Screen name="rentals" options={{ href: null }} />
     </Tabs>
   );
 }

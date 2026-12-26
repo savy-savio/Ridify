@@ -1,26 +1,29 @@
+import type { AppTheme } from "@/constants/app-theme";
+import { useTheme, useThemedStyles } from "@/hooks/use-app-theme";
 import { Feather, MaterialCommunityIcons } from "@expo/vector-icons";
 import { Href, router } from "expo-router";
-import React, { useEffect } from "react";
+import { useEffect } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import {
   FieldLabel,
   KycFooter,
   KycScreen,
   ORANGE,
+  SelectField,
   TextField,
 } from "../../components/artisan/kyc-ui";
 import {
   ACCOUNT_TYPES,
+  labelsOf,
+  ROLES_IN_COMPANY,
   useVerification,
 } from "../../components/employer/verification-context";
 import { isValidEmail, isValidPhone } from "../../lib/format";
 import { useUserStore } from "../../store/user-store";
-import { useTheme, useThemedStyles } from '@/hooks/use-app-theme'
-import type { AppTheme } from '@/constants/app-theme'
 
 export default function PersonalInformation() {
-  const { theme: t } = useTheme()
-  const styles = useThemedStyles(makeStyles)
+  const { theme: t } = useTheme();
+  const styles = useThemedStyles(makeStyles);
   const {
     accountType,
     setAccountType,
@@ -32,6 +35,8 @@ export default function PersonalInformation() {
     setWorkEmail,
     phone,
     setPhone,
+    extra,
+    setExtra,
   } = useVerification();
   const profile = useUserStore((s) => s.profile);
 
@@ -44,14 +49,20 @@ export default function PersonalInformation() {
   }, [profile]);
 
   const emailError =
-    workEmail.length > 0 && !isValidEmail(workEmail) ? "Enter a valid work email" : "";
+    workEmail.length > 0 && !isValidEmail(workEmail)
+      ? "Enter a valid work email"
+      : "";
   const phoneError =
-    phone.length > 0 && !isValidPhone(phone) ? "Enter a valid Nigerian phone number" : "";
+    phone.length > 0 && !isValidPhone(phone)
+      ? "Enter a valid Nigerian phone number"
+      : "";
 
   const valid =
     fullName.trim().length >= 3 &&
     jobTitle.trim().length >= 2 &&
-    isValidEmail(workEmail) &&
+    extra.roleInCompany.length > 0 &&
+    // the work email is only needed for job agencies (employers give a company email later)
+    (accountType !== "agency" || isValidEmail(workEmail)) &&
     isValidPhone(phone);
 
   return (
@@ -90,7 +101,11 @@ export default function PersonalInformation() {
                     color={selected ? ORANGE : t.text}
                   />
                 ) : (
-                  <Feather name="users" size={22} color={selected ? ORANGE : t.text} />
+                  <Feather
+                    name="users"
+                    size={22}
+                    color={selected ? ORANGE : t.text}
+                  />
                 )}
               </View>
               <View style={[styles.radio, selected && styles.radioOn]}>
@@ -120,18 +135,28 @@ export default function PersonalInformation() {
         placeholder="e.g. HR Manager"
         autoCapitalize="words"
       />
-      <TextField
-        label="Work email"
+      <SelectField
+        label="Your role in the company"
         required
-        value={workEmail}
-        onChangeText={setWorkEmail}
-        placeholder="you@company.com"
-        keyboardType="email-address"
-        autoCapitalize="none"
-        autoCorrect={false}
-        autoComplete="email"
-        error={emailError}
+        value={extra.roleInCompany}
+        placeholder="Select your role"
+        options={labelsOf(ROLES_IN_COMPANY)}
+        onSelect={(v) => setExtra({ roleInCompany: v })}
       />
+      {accountType === "agency" && (
+        <TextField
+          label="Work email"
+          required
+          value={workEmail}
+          onChangeText={setWorkEmail}
+          placeholder="you@company.com"
+          keyboardType="email-address"
+          autoCapitalize="none"
+          autoCorrect={false}
+          autoComplete="email"
+          error={emailError}
+        />
+      )}
       <TextField
         label="Phone number"
         required
@@ -147,50 +172,50 @@ export default function PersonalInformation() {
 
 const makeStyles = (t: AppTheme) =>
   StyleSheet.create({
-  types: { gap: 14, marginBottom: 26 },
-  typeCard: {
-    padding: 18,
-    borderRadius: 22,
-    borderWidth: 1.5,
-    borderColor: t.w(0.14),
-    backgroundColor: t.card,
-  },
-  typeCardOn: {
-    borderColor: ORANGE,
-    backgroundColor: "rgba(255,133,0,0.10)",
-  },
-  typeIcon: {
-    width: 48,
-    height: 48,
-    borderRadius: 14,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: t.w(0.1),
-    marginBottom: 16,
-  },
-  typeIconOn: { backgroundColor: "rgba(255,133,0,0.18)" },
-  radio: {
-    position: "absolute",
-    top: 18,
-    right: 18,
-    width: 26,
-    height: 26,
-    borderRadius: 13,
-    alignItems: "center",
-    justifyContent: "center",
-    borderWidth: 1.5,
-    borderColor: t.w(0.35),
-  },
-  radioOn: { backgroundColor: ORANGE, borderColor: ORANGE },
-  typeTitle: {
-    fontFamily: "PlusJakartaSans-Bold",
-    fontSize: 16,
-    color: t.text,
-  },
-  typeDesc: {
-    marginTop: 4,
-    fontFamily: "PlusJakartaSans-Regular",
-    fontSize: 12,
-    color: t.w(0.62),
-  },
-});
+    types: { gap: 14, marginBottom: 26 },
+    typeCard: {
+      padding: 18,
+      borderRadius: 22,
+      borderWidth: 1.5,
+      borderColor: t.w(0.14),
+      backgroundColor: t.card,
+    },
+    typeCardOn: {
+      borderColor: ORANGE,
+      backgroundColor: "rgba(255,133,0,0.10)",
+    },
+    typeIcon: {
+      width: 48,
+      height: 48,
+      borderRadius: 14,
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: t.w(0.1),
+      marginBottom: 16,
+    },
+    typeIconOn: { backgroundColor: "rgba(255,133,0,0.18)" },
+    radio: {
+      position: "absolute",
+      top: 18,
+      right: 18,
+      width: 26,
+      height: 26,
+      borderRadius: 13,
+      alignItems: "center",
+      justifyContent: "center",
+      borderWidth: 1.5,
+      borderColor: t.w(0.35),
+    },
+    radioOn: { backgroundColor: ORANGE, borderColor: ORANGE },
+    typeTitle: {
+      fontFamily: "PlusJakartaSans-Bold",
+      fontSize: 16,
+      color: t.text,
+    },
+    typeDesc: {
+      marginTop: 4,
+      fontFamily: "PlusJakartaSans-Regular",
+      fontSize: 12,
+      color: t.w(0.62),
+    },
+  });

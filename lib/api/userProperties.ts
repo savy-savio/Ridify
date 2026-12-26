@@ -1,15 +1,16 @@
+import { allImages, allVideos } from "../image";
 import { isApiError } from "./client";
 import { api } from "./http";
-import { allImages, allVideos } from "../image";
 import type {
   CategoryProperty,
+  DashboardArtisan,
   DashboardData,
+  DashboardProperty,
   JobPost,
   PropertiesByCategoryResponse,
   PropertiesBySearchResponse,
   PropertyCategory,
-  DashboardArtisan,
-  DashboardProperty,
+  RawDashboardArtisan,
   UserDashboardResponse,
 } from "./types";
 
@@ -36,11 +37,77 @@ const normalizeDashboardRow = (row: DashboardProperty): DashboardProperty => ({
   video: allVideos(row.video),
 });
 
-const normalizeDashboardArtisan = (row: DashboardArtisan): DashboardArtisan => ({
-  ...row,
-  photos: allImages(row.photos),
-  video: allVideos(row.video),
-});
+const normalizeDashboardArtisan = (
+  row: RawDashboardArtisan,
+): DashboardArtisan => {
+  // artisanId is the plain id, or { _id, fullName }: keep the id here and the name beside it
+  const owner = row.artisanId;
+  const isObj = !!owner && typeof owner === "object";
+  return {
+    ...row,
+    artisanId: isObj
+      ? (owner as { _id?: string })._id
+      : (owner as string | undefined),
+    artisanName: isObj
+      ? (owner as { fullName?: string }).fullName
+      : row.artisanName,
+    photos: allImages(row.photos),
+    video: allVideos(row.video),
+  };
+};
+
+/** Reads { _id, fullName } (a populated owner) into the names map */
+const addOwnerName = (names: Record<string, string>, owner: unknown) => {
+  if (!owner || typeof owner !== "object") return;
+  const o = owner as { _id?: unknown; fullName?: unknown };
+  if (
+    typeof o._id === "string" &&
+    typeof o.fullName === "string" &&
+    o.fullName.trim()
+  ) {
+    names[o._id] = o.fullName.trim();
+  }
+};
+
+/**
+ * user id -> name, taken from the dashboard:
+ *   properties[].landLordId, rentals[].rentalOwnerId, services[].artisanId,
+ *   jobs[].posterId (each is { _id, fullName }) and artisans[] (artisanId + fullLegalName)
+ */
+const collectNames = (...sources: unknown[]): Record<string, string> => {
+  const names: Record<string, string> = {};
+  const owners: [string, string][] = [
+    ["properties", "landLordId"],
+    ["rentals", "rentalOwnerId"],
+    ["services", "artisanId"],
+    ["jobs", "posterId"],
+  ];
+  for (const src of sources) {
+    if (!src || typeof src !== "object" || Array.isArray(src)) continue;
+    const bag = src as Record<string, unknown>;
+    for (const [list, key] of owners) {
+      const rows = bag[list];
+      if (!Array.isArray(rows)) continue;
+      for (const row of rows)
+        addOwnerName(names, (row as Record<string, unknown>)?.[key]);
+    }
+    if (Array.isArray(bag.artisans)) {
+      for (const a of bag.artisans as {
+        artisanId?: unknown;
+        fullLegalName?: unknown;
+      }[]) {
+        if (
+          typeof a?.artisanId === "string" &&
+          typeof a.fullLegalName === "string" &&
+          a.fullLegalName.trim()
+        ) {
+          names[a.artisanId] ||= a.fullLegalName.trim();
+        }
+      }
+    }
+  }
+  return names;
+};
 
 const normalizePage = (
   res: PropertiesByCategoryResponse,
@@ -49,19 +116,29 @@ const normalizePage = (
   data: (res.data ?? []).map(normalizeRow),
 });
 
-const emptyPage = { message: "", count: 0, total: 0, page: 1, totalPages: 0, data: [] };
+const emptyPage = {
+  message: "",
+  count: 0,
+  total: 0,
+  page: 1,
+  totalPages: 0,
+  data: [],
+};
 
 export const userPropertyApi = {
   /** GET /api/v1/user/dashboard: homes, jobs and artisans for the dashboards */
   getDashboard: async (): Promise<UserDashboardResponse> => {
     try {
-      const res = await api.get<UserDashboardResponse>("/api/v1/user/dashboard");
+      const res = await api.get<UserDashboardResponse>(
+        "/api/v1/user/dashboard",
+      );
 
       // `data` is now an object { properties, jobs, artisans }.
       // Older answers sent a list instead (homes for findAHome, job posts for findWork).
       const raw = res.data as unknown;
       const isList = Array.isArray(raw);
-      const obj: DashboardData = !isList && raw && typeof raw === "object" ? (raw as DashboardData) : {};
+      const obj: DashboardData =
+        !isList && raw && typeof raw === "object" ? (raw as DashboardData) : {};
       const isWork = res.type === "findWork";
 
       const homesRaw = isList
@@ -74,11 +151,20 @@ export const userPropertyApi = {
           ? (raw as JobPost[])
           : (res.jobs ?? [])
         : (obj.jobs ?? res.jobs ?? []);
-      const artisansRaw = obj.artisans ?? res.artisans ?? [];
+      // the rental dashboard sends the artisans' SERVICES in `services` (and their KYC records in `artisans`)
+      const artisansRaw = (obj.services ??
+        obj.artisans ??
+        res.artisans ??
+        []) as RawDashboardArtisan[];
 
       const homes = homesRaw.map(normalizeDashboardRow);
+      const names = collectNames(obj, res, {
+        properties: homesRaw,
+        jobs: jobsRaw,
+      });
       return {
         ...res,
+        names,
         data: homes,
         properties: homes,
         homes,
@@ -97,6 +183,7 @@ export const userPropertyApi = {
           properties: [],
           jobs: [],
           homes: [],
+          names: {},
         };
       }
       throw e;

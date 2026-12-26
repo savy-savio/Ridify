@@ -1,36 +1,42 @@
-import { Feather } from "@expo/vector-icons";
-import { Image } from "expo-image";
-import * as ImagePicker from "expo-image-picker";
+// import { Feather } from "@expo/vector-icons";
+// import { Image } from "expo-image";
+// import * as ImagePicker from "expo-image-picker";
 import { Href, router } from "expo-router";
-import React from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import {
+  // Pressable,
+  StyleSheet,
+  Text,
+} from "react-native";
 import {
   AVAILABILITY,
   EXPERIENCE,
-  MAX_WORK_PHOTOS,
+  // MAX_WORK_PHOTOS,
   OTHER_TRADE,
   TRADES,
-  skillsForTrade,
+  // skillsForTrade,
   useKyc,
 } from "../../components/artisan/kyc-context";
 import {
-  Chip,
-  FieldLabel,
+  // Chip,
+  // FieldLabel,
   KycFooter,
   KycScreen,
   SelectField,
   TextField,
 } from "../../components/artisan/kyc-ui";
-import { useAppDialog } from "../../components/ui/app-dialog";
-import { useTheme, useThemedStyles } from '@/hooks/use-app-theme'
-import type { AppTheme } from '@/constants/app-theme'
+// import { useAppDialog } from "../../components/ui/app-dialog";
+import type { AppTheme } from "@/constants/app-theme";
+import {
+  // useTheme,
+  useThemedStyles,
+} from "@/hooks/use-app-theme";
 
 const MAX_ABOUT = 400;
 
 export default function Skills() {
-  const { theme: t } = useTheme()
-  const styles = useThemedStyles(makeStyles)
-  const { show: showDialog, dialog } = useAppDialog();
+  // const { theme: t } = useTheme()
+  const styles = useThemedStyles(makeStyles);
+  // const { show: showDialog, dialog } = useAppDialog();
   const {
     trade,
     setTrade,
@@ -42,15 +48,15 @@ export default function Skills() {
     setAvailability,
     about,
     setAbout,
-    skills,
-    toggleSkill,
-    workPhotos,
-    addWorkPhotos,
-    removeWorkPhoto,
+    // skills,
+    // toggleSkill,
+    // workPhotos,
+    // addWorkPhotos,
+    // removeWorkPhoto,
   } = useKyc();
 
   const isOther = trade === OTHER_TRADE;
-  const skillOptions = skillsForTrade(trade);
+  // const skillOptions = skillsForTrade(trade);
 
   const valid =
     !!trade &&
@@ -59,28 +65,28 @@ export default function Skills() {
     !!availability &&
     about.trim().length >= 10;
 
-  const pickPhotos = async () => {
-    const remaining = MAX_WORK_PHOTOS - workPhotos.length;
-    if (remaining <= 0) return;
-    try {
-      const res = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ["images"],
-        allowsMultipleSelection: true,
-        selectionLimit: remaining,
-        quality: 0.8,
-      });
-      if (!res.canceled) {
-        addWorkPhotos(res.assets.map((a) => a.uri).slice(0, remaining));
-      }
-    } catch {
-      showDialog({
-        variant: "error",
-        title: "Could not open photos",
-        message: "Please try again.",
-        primaryLabel: "OK",
-      });
-    }
-  };
+  // const pickPhotos = async () => {
+  //   const remaining = MAX_WORK_PHOTOS - workPhotos.length;
+  //   if (remaining <= 0) return;
+  //   try {
+  //     const res = await ImagePicker.launchImageLibraryAsync({
+  //       mediaTypes: ["images"],
+  //       allowsMultipleSelection: true,
+  //       selectionLimit: remaining,
+  //       quality: 0.8,
+  //     });
+  //     if (!res.canceled) {
+  //       addWorkPhotos(res.assets.map((a) => a.uri).slice(0, remaining));
+  //     }
+  //   } catch {
+  //     showDialog({
+  //       variant: "error",
+  //       title: "Could not open photos",
+  //       message: "Please try again.",
+  //       primaryLabel: "OK",
+  //     });
+  //   }
+  // };
 
   return (
     <KycScreen
@@ -150,7 +156,7 @@ export default function Skills() {
         {about.length}/{MAX_ABOUT}
       </Text>
 
-      <View style={{ marginTop: 6, marginBottom: 22 }}>
+      {/* <View style={{ marginTop: 6, marginBottom: 22 }}>
         <FieldLabel label="Add your skills" right="Select all that apply" />
         <View style={styles.chips}>
           {skillOptions.map((s) => (
@@ -162,9 +168,9 @@ export default function Skills() {
             />
           ))}
         </View>
-      </View>
+      </View> */}
 
-      <View style={styles.uploadCard}>
+      {/* <View style={styles.uploadCard}>
         <View style={styles.uploadHead}>
           <View style={{ flex: 1 }}>
             <Text style={styles.uploadTitle}>Upload your work</Text>
@@ -203,96 +209,101 @@ export default function Skills() {
         <Text style={styles.hint}>
           Use recent photos that clearly show the quality of your work.
         </Text>
-      </View>
+      </View> */}
 
-      {dialog}
+      {/* {dialog} */}
     </KycScreen>
   );
 }
 
 const makeStyles = (t: AppTheme) =>
   StyleSheet.create({
-  counter: {
-    marginTop: -14,
-    marginBottom: 18,
-    textAlign: "right",
-    fontFamily: "PlusJakartaSans-Regular",
-    fontSize: 11,
-    color: t.w(0.62),
-  },
-  chips: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
+    counter: {
+      marginTop: -14,
+      marginBottom: 18,
+      textAlign: "right",
+      fontFamily: "PlusJakartaSans-Regular",
+      fontSize: 11,
+      color: t.w(0.62),
+    },
+    chips: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
 
-  uploadCard: {
-    backgroundColor: t.card,
-    borderRadius: 24,
-    borderWidth: 1,
-    borderColor: t.w(0.12),
-    padding: 18,
-  },
-  uploadHead: { flexDirection: "row", alignItems: "flex-start" },
-  uploadTitle: {
-    fontFamily: "PlusJakartaSans-Bold",
-    fontSize: 15,
-    color: t.text,
-  },
-  uploadSub: {
-    marginTop: 4,
-    fontFamily: "PlusJakartaSans-Regular",
-    fontSize: 12,
-    color: t.w(0.62),
-  },
-  countPill: {
-    backgroundColor: t.w(0.1),
-    borderRadius: 14,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-  },
-  countText: {
-    fontFamily: "PlusJakartaSans-Bold",
-    fontSize: 12,
-    color: t.text,
-  },
-  photoGrid: { flexDirection: "row", flexWrap: "wrap", gap: 10, marginTop: 16 },
-  photoTile: {
-    width: "31%",
-    aspectRatio: 1,
-    borderRadius: 16,
-    overflow: "hidden",
-    backgroundColor: t.w(0.1),
-  },
-  photo: { width: "100%", height: "100%" },
-  removeBtn: {
-    position: "absolute",
-    top: 6,
-    right: 6,
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    backgroundColor: "rgba(15,25,45,0.72)",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  addTile: {
-    width: "31%",
-    aspectRatio: 1,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderStyle: "dashed",
-    borderColor: t.w(0.35),
-    backgroundColor: t.w(0.03),
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-  },
-  addText: {
-    fontFamily: "PlusJakartaSans-Bold",
-    fontSize: 11,
-    color: t.text,
-  },
-  hint: {
-    marginTop: 14,
-    fontFamily: "PlusJakartaSans-Regular",
-    fontSize: 11,
-    color: t.w(0.62),
-  },
-});
+    uploadCard: {
+      backgroundColor: t.card,
+      borderRadius: 24,
+      borderWidth: 1,
+      borderColor: t.w(0.12),
+      padding: 18,
+    },
+    uploadHead: { flexDirection: "row", alignItems: "flex-start" },
+    uploadTitle: {
+      fontFamily: "PlusJakartaSans-Bold",
+      fontSize: 15,
+      color: t.text,
+    },
+    uploadSub: {
+      marginTop: 4,
+      fontFamily: "PlusJakartaSans-Regular",
+      fontSize: 12,
+      color: t.w(0.62),
+    },
+    countPill: {
+      backgroundColor: t.w(0.1),
+      borderRadius: 14,
+      paddingHorizontal: 12,
+      paddingVertical: 6,
+    },
+    countText: {
+      fontFamily: "PlusJakartaSans-Bold",
+      fontSize: 12,
+      color: t.text,
+    },
+    photoGrid: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      gap: 10,
+      marginTop: 16,
+    },
+    photoTile: {
+      width: "31%",
+      aspectRatio: 1,
+      borderRadius: 16,
+      overflow: "hidden",
+      backgroundColor: t.w(0.1),
+    },
+    photo: { width: "100%", height: "100%" },
+    removeBtn: {
+      position: "absolute",
+      top: 6,
+      right: 6,
+      width: 22,
+      height: 22,
+      borderRadius: 11,
+      backgroundColor: "rgba(15,25,45,0.72)",
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    addTile: {
+      width: "31%",
+      aspectRatio: 1,
+      borderRadius: 16,
+      borderWidth: 1,
+      borderStyle: "dashed",
+      borderColor: t.w(0.35),
+      backgroundColor: t.w(0.03),
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 8,
+    },
+    addText: {
+      fontFamily: "PlusJakartaSans-Bold",
+      fontSize: 11,
+      color: t.text,
+    },
+    hint: {
+      marginTop: 14,
+      fontFamily: "PlusJakartaSans-Regular",
+      fontSize: 11,
+      color: t.w(0.62),
+    },
+  });

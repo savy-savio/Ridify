@@ -1,22 +1,17 @@
+import type { AppTheme } from "@/constants/app-theme";
+import { useTheme, useThemedStyles } from "@/hooks/use-app-theme";
 import { Feather, MaterialCommunityIcons } from "@expo/vector-icons";
 import { Image } from "expo-image";
 import * as ImagePicker from "expo-image-picker";
 import { Href, router } from "expo-router";
-import React from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
-import {
-  KycFooter,
-  KycScreen,
-  ORANGE,
-  } from "../../components/artisan/kyc-ui";
+import { KycFooter, KycScreen, ORANGE } from "../../components/artisan/kyc-ui";
 import {
   PickedDoc,
   useVerification,
 } from "../../components/employer/verification-context";
 import { useAppDialog } from "../../components/ui/app-dialog";
 import { useUserStore } from "../../store/user-store";
-import { useTheme, useThemedStyles } from '@/hooks/use-app-theme'
-import type { AppTheme } from '@/constants/app-theme'
 
 const MAX_BYTES = 5 * 1024 * 1024; // 5MB
 
@@ -111,16 +106,29 @@ const pickDocument = (
 };
 
 export default function Documents() {
-  const { theme: t } = useTheme()
-  const styles = useThemedStyles(makeStyles)
+  const { theme: t } = useTheme();
+  const styles = useThemedStyles(makeStyles);
   const { show: showDialog, dialog } = useAppDialog();
-  const { idImage, setIdImage, businessDoc, setBusinessDoc, selfieUri } =
-    useVerification();
+  const {
+    accountType,
+    idImage,
+    setIdImage,
+    businessDoc,
+    setBusinessDoc,
+    selfieUri,
+    extra,
+    setExtra,
+  } = useVerification();
   const profile = useUserStore((s) => s.profile);
   // phone and email were verified when the account was created
   const phone = profile?.phoneNumber ? String(profile.phoneNumber) : "";
   const email = profile?.email ?? "";
-  const valid = !!idImage && !!businessDoc && !!selfieUri;
+  // the company logo is optional for employers (job agencies still need one)
+  const valid =
+    !!idImage &&
+    !!businessDoc &&
+    !!selfieUri &&
+    (accountType !== "agency" || !!extra.companyLogo);
 
   return (
     <KycScreen
@@ -141,12 +149,24 @@ export default function Documents() {
       {/* Government ID */}
       <Pressable
         onPress={() =>
-          pickDocument(showDialog, "Upload your ID", "government-id.jpg", setIdImage)
+          pickDocument(
+            showDialog,
+            "Upload your ID",
+            "government-id.jpg",
+            setIdImage,
+          )
         }
-        style={[styles.docCard, idImage ? styles.docCardDone : styles.docCardEmpty]}
+        style={[
+          styles.docCard,
+          idImage ? styles.docCardDone : styles.docCardEmpty,
+        ]}
       >
         {idImage ? (
-          <Image source={{ uri: idImage.uri }} style={styles.thumb} contentFit="cover" />
+          <Image
+            source={{ uri: idImage.uri }}
+            style={styles.thumb}
+            contentFit="cover"
+          />
         ) : (
           <View style={[styles.iconTile, { backgroundColor: t.w(0.1) }]}>
             <Feather name="file-text" size={22} color={t.text} />
@@ -180,7 +200,10 @@ export default function Documents() {
             setBusinessDoc,
           )
         }
-        style={[styles.docCard, businessDoc ? styles.docCardDone : styles.docCardEmpty]}
+        style={[
+          styles.docCard,
+          businessDoc ? styles.docCardDone : styles.docCardEmpty,
+        ]}
       >
         {businessDoc ? (
           <Image
@@ -211,7 +234,102 @@ export default function Documents() {
           )}
         </View>
         <View style={styles.pill}>
-          <Text style={styles.pillText}>{businessDoc ? "Replace" : "Upload"}</Text>
+          <Text style={styles.pillText}>
+            {businessDoc ? "Replace" : "Upload"}
+          </Text>
+        </View>
+      </Pressable>
+
+      {/* Company logo (shown to job seekers) */}
+      <Pressable
+        onPress={() =>
+          pickDocument(
+            showDialog,
+            "Upload your company logo",
+            "company-logo.jpg",
+            (doc) => setExtra({ companyLogo: doc }),
+          )
+        }
+        style={[
+          styles.docCard,
+          extra.companyLogo ? styles.docCardDone : styles.docCardEmpty,
+        ]}
+      >
+        {extra.companyLogo ? (
+          <Image
+            source={{ uri: extra.companyLogo.uri }}
+            style={styles.thumb}
+            contentFit="cover"
+          />
+        ) : (
+          <View style={[styles.iconTile, { backgroundColor: t.w(0.1) }]}>
+            <Feather name="image" size={22} color={t.text} />
+          </View>
+        )}
+        <View style={{ flex: 1 }}>
+          <Text style={styles.cardTitle}>Company logo</Text>
+          {extra.companyLogo ? (
+            <View style={styles.doneRow}>
+              <Feather name="check-circle" size={13} color={t.green} />
+              <Text style={styles.doneText}>Uploaded</Text>
+            </View>
+          ) : (
+            <Text style={styles.cardSub}>
+              Shown on your job posts · Square image works best · JPG or PNG ·
+              Max 5MB
+            </Text>
+          )}
+        </View>
+        <View style={styles.pill}>
+          <Text style={styles.pillText}>
+            {extra.companyLogo ? "Replace" : "Upload"}
+          </Text>
+        </View>
+      </Pressable>
+
+      {/* Proof of address (optional) */}
+      <Pressable
+        onPress={() =>
+          pickDocument(
+            showDialog,
+            "Upload proof of address",
+            "proof-of-address.jpg",
+            (doc) => setExtra({ proofOfAddress: doc }),
+          )
+        }
+        style={[
+          styles.docCard,
+          extra.proofOfAddress ? styles.docCardDone : styles.docCardEmpty,
+        ]}
+      >
+        {extra.proofOfAddress ? (
+          <Image
+            source={{ uri: extra.proofOfAddress.uri }}
+            style={styles.thumb}
+            contentFit="cover"
+          />
+        ) : (
+          <View style={[styles.iconTile, { backgroundColor: t.w(0.1) }]}>
+            <Feather name="map-pin" size={22} color={t.text} />
+          </View>
+        )}
+        <View style={{ flex: 1 }}>
+          <Text style={styles.cardTitle}>Proof of address (optional)</Text>
+          {extra.proofOfAddress ? (
+            <View style={styles.doneRow}>
+              <Feather name="check-circle" size={13} color={t.green} />
+              <Text style={styles.doneText}>Uploaded</Text>
+            </View>
+          ) : (
+            <Text style={styles.cardSub}>
+              Utility bill or bank letter · JPG or PNG photo · Max 5MB
+            </Text>
+          )}
+        </View>
+        <View style={styles.pill}>
+          <Text style={styles.pillText}>
+            {extra.proofOfAddress ? "Replace" : "Upload"}
+          </Text>
         </View>
       </Pressable>
 
@@ -227,7 +345,12 @@ export default function Documents() {
             contentFit="cover"
           />
         ) : (
-          <View style={[styles.iconTile, { backgroundColor: "rgba(255,133,0,0.16)" }]}>
+          <View
+            style={[
+              styles.iconTile,
+              { backgroundColor: "rgba(255,133,0,0.16)" },
+            ]}
+          >
             <Feather name="camera" size={22} color={ORANGE} />
           </View>
         )}
@@ -239,7 +362,9 @@ export default function Documents() {
               <Text style={styles.doneText}>Selfie captured</Text>
             </View>
           ) : (
-            <Text style={styles.cardSub}>Make sure your face is clearly visible</Text>
+            <Text style={styles.cardSub}>
+              Make sure your face is clearly visible
+            </Text>
           )}
         </View>
         <Text style={styles.startText}>{selfieUri ? "Retake" : "Start"}</Text>
@@ -275,105 +400,110 @@ export default function Documents() {
 
 const makeStyles = (t: AppTheme) =>
   StyleSheet.create({
-  docCard: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 14,
-    padding: 18,
-    borderRadius: 24,
-    backgroundColor: t.card,
-    marginBottom: 14,
-  },
-  docCardEmpty: {
-    borderWidth: 1,
-    borderStyle: "dashed",
-    borderColor: t.w(0.35),
-  },
-  docCardDone: { borderWidth: 1, borderColor: "rgba(52,211,153,0.5)" },
-  selfieCard: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 14,
-    padding: 18,
-    borderRadius: 24,
-    borderWidth: 1,
-    borderColor: t.w(0.14),
-    backgroundColor: t.card,
-    marginBottom: 18,
-  },
-  selfieCardDone: { borderColor: "rgba(52,211,153,0.5)" },
-  iconTile: {
-    width: 52,
-    height: 52,
-    borderRadius: 16,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  thumb: { width: 52, height: 52, borderRadius: 14 },
-  selfieThumb: { width: 52, height: 52, borderRadius: 26 },
-  cardTitle: {
-    fontFamily: "PlusJakartaSans-Bold",
-    fontSize: 15,
-    color: t.text,
-  },
-  cardSub: {
-    marginTop: 5,
-    fontFamily: "PlusJakartaSans-Regular",
-    fontSize: 12,
-    lineHeight: 17,
-    color: t.w(0.62),
-  },
-  doneRow: { flexDirection: "row", alignItems: "center", gap: 5, marginTop: 6 },
-  doneText: {
-    fontFamily: "PlusJakartaSans-SemiBold",
-    fontSize: 12,
-    color: t.green,
-  },
-  pill: {
-    borderWidth: 1,
-    borderColor: t.w(0.25),
-    borderRadius: 14,
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-    backgroundColor: t.w(0.06),
-  },
-  pillText: {
-    fontFamily: "PlusJakartaSans-Bold",
-    fontSize: 12,
-    color: t.text,
-  },
-  startText: {
-    fontFamily: "PlusJakartaSans-Bold",
-    fontSize: 13,
-    color: t.accentText,
-  },
-  contactRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 14,
-    backgroundColor: t.card,
-    borderRadius: 20,
-    paddingHorizontal: 18,
-    paddingVertical: 16,
-    marginBottom: 12,
-  },
-  contactTitle: {
-    fontFamily: "PlusJakartaSans-Bold",
-    fontSize: 13,
-    color: t.text,
-  },
-  contactSub: {
-    marginTop: 3,
-    fontFamily: "PlusJakartaSans-Regular",
-    fontSize: 11,
-    color: t.w(0.62),
-  },
-  verifiedDot: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: t.greenSoft,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-});
+    docCard: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 14,
+      padding: 18,
+      borderRadius: 24,
+      backgroundColor: t.card,
+      marginBottom: 14,
+    },
+    docCardEmpty: {
+      borderWidth: 1,
+      borderStyle: "dashed",
+      borderColor: t.w(0.35),
+    },
+    docCardDone: { borderWidth: 1, borderColor: "rgba(52,211,153,0.5)" },
+    selfieCard: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 14,
+      padding: 18,
+      borderRadius: 24,
+      borderWidth: 1,
+      borderColor: t.w(0.14),
+      backgroundColor: t.card,
+      marginBottom: 18,
+    },
+    selfieCardDone: { borderColor: "rgba(52,211,153,0.5)" },
+    iconTile: {
+      width: 52,
+      height: 52,
+      borderRadius: 16,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    thumb: { width: 52, height: 52, borderRadius: 14 },
+    selfieThumb: { width: 52, height: 52, borderRadius: 26 },
+    cardTitle: {
+      fontFamily: "PlusJakartaSans-Bold",
+      fontSize: 15,
+      color: t.text,
+    },
+    cardSub: {
+      marginTop: 5,
+      fontFamily: "PlusJakartaSans-Regular",
+      fontSize: 12,
+      lineHeight: 17,
+      color: t.w(0.62),
+    },
+    doneRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 5,
+      marginTop: 6,
+    },
+    doneText: {
+      fontFamily: "PlusJakartaSans-SemiBold",
+      fontSize: 12,
+      color: t.green,
+    },
+    pill: {
+      borderWidth: 1,
+      borderColor: t.w(0.25),
+      borderRadius: 14,
+      paddingHorizontal: 14,
+      paddingVertical: 9,
+      backgroundColor: t.w(0.06),
+    },
+    pillText: {
+      fontFamily: "PlusJakartaSans-Bold",
+      fontSize: 12,
+      color: t.text,
+    },
+    startText: {
+      fontFamily: "PlusJakartaSans-Bold",
+      fontSize: 13,
+      color: t.accentText,
+    },
+    contactRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 14,
+      backgroundColor: t.card,
+      borderRadius: 20,
+      paddingHorizontal: 18,
+      paddingVertical: 16,
+      marginBottom: 12,
+    },
+    contactTitle: {
+      fontFamily: "PlusJakartaSans-Bold",
+      fontSize: 13,
+      color: t.text,
+    },
+    contactSub: {
+      marginTop: 3,
+      fontFamily: "PlusJakartaSans-Regular",
+      fontSize: 11,
+      color: t.w(0.62),
+    },
+    verifiedDot: {
+      width: 28,
+      height: 28,
+      borderRadius: 14,
+      backgroundColor: t.greenSoft,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+  });
